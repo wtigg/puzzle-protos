@@ -1,0 +1,788 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Coin Smash</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap" rel="stylesheet">
+<style>
+  html,body{margin:0;height:100%;background:#3FA9E8;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(#3FA9E8,#F2C66A)}
+  canvas{display:block;touch-action:none}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c"></canvas></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+<script>
+(() => {
+'use strict';
+const {Engine, Bodies, Body, Composite, Vertices, Events} = Matter;
+const W = 390, H = 844;
+const FONT = "'Lilita One', 'Arial Rounded MT Bold', 'Arial Black', sans-serif";
+const qs = new URLSearchParams(location.search);
+const TEST = qs.get('test') === '1';
+
+// ---------- canvas / scaling ----------
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+let scale = 1, dpr = 1;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  scale = Math.min(innerWidth / W, innerHeight / H);
+  cv.style.width = (W * scale) + 'px';
+  cv.style.height = (H * scale) + 'px';
+  cv.width = Math.round(W * scale * dpr);
+  cv.height = Math.round(H * scale * dpr);
+  bg = null;
+}
+addEventListener('resize', resize);
+
+// ---------- deterministic rng ----------
+let seed = 1;
+function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+const fx = Math.random; // visual-only randomness
+
+// ---------- objects ----------
+const KIND = {
+  stack: {w: 44, h: 34, val: 1200},
+  bar:   {w: 62, h: 24, val: 5000},
+  coin:  {r: 20, val: 500},
+  pillar: {w: 34, h: 30, val: 1200},
+};
+const BALL_LABEL = 'gold';
+let PILLAR_SPIN = 0.05;
+
+// ---------- levels ----------
+// pedestal: x center, y top, w width. items: [kind, x, y(bottom of item stack offsets computed by helpers)]
+function P(x, y, w) { return {x, y, w}; }
+function row(ped, kind, n, rowIdx, gap) {
+  const k = KIND[kind]; const out = [];
+  const w = k.w || k.r * 2, h = k.h || k.r * 2; gap = gap ?? 1;
+  const total = n * w + (n - 1) * gap;
+  for (let i = 0; i < n; i++) out.push([kind, ped.x - total / 2 + w / 2 + i * (w + gap), rowIdx]);
+  return out;
+}
+// Build list as layers stacked on pedestal: layers = [[kind,n,(dx)], ...] bottom->top
+function tower(pi, layers, dx = 0) {
+  return {pi, layers, dx};
+}
+function column(pi, n, dx = 0) {
+  return {pi, layers: [['pillar', n]], dx};
+}
+
+const LEVELS = [
+  { name: 'Easy start', balls: 3, peds: [P(195, 600, 120)],
+    towers: [tower(0, [['stack', 3], ['stack', 2]])], hint: true },
+  { name: 'Pyramid', balls: 4, peds: [P(195, 610, 160)],
+    towers: [tower(0, [['stack', 4], ['stack', 3], ['stack', 2], ['coin', 1]])] },
+  { name: 'Twin vaults', balls: 4, peds: [P(100, 590, 110), P(290, 590, 110)],
+    towers: [tower(0, [['bar', 2], ['bar', 2], ['bar', 1]]), tower(1, [['bar', 2], ['bar', 2], ['bar', 1]])] },
+  { name: 'Gold wall', balls: 4, peds: [P(195, 610, 170)],
+    towers: [tower(0, [['bar', 3], ['bar', 3], ['bar', 3], ['bar', 2], ['coin', 1]])] },
+  { name: 'Timber!', balls: 3, peds: [P(115, 620, 70), P(285, 620, 120)],
+    towers: [column(0, 8), tower(1, [['stack', 3], ['stack', 2]])], tip: 'Topple the tall stack!' },
+  { name: 'Triple bank', balls: 5, peds: [P(75, 540, 80), P(195, 640, 100), P(315, 540, 80)],
+    towers: [tower(0, [['stack', 2], ['stack', 1], ['coin', 1]]), tower(1, [['bar', 2], ['bar', 1]]), tower(2, [['stack', 2], ['stack', 1], ['coin', 1]])] },
+  { name: 'High dive', balls: 3, peds: [P(90, 530, 70), P(275, 630, 150)],
+    towers: [column(0, 8), tower(1, [['stack', 4], ['stack', 3], ['coin', 1]])] },
+  { name: 'Mega pyramid', balls: 4, peds: [P(195, 620, 196)],
+    towers: [tower(0, [['stack', 5], ['stack', 4], ['stack', 3], ['stack', 2], ['bar', 1], ['coin', 1]])] },
+  { name: 'Domino bank', balls: 2, peds: [P(60, 620, 66), P(185, 620, 66), P(315, 620, 80)],
+    towers: [column(0, 7), column(1, 7), tower(2, [['stack', 2], ['stack', 1], ['coin', 1]])] },
+  { name: 'Jackpot', balls: 3, peds: [P(62, 560, 70), P(190, 640, 70), P(315, 560, 110)],
+    towers: [column(0, 8), column(1, 6), tower(1, [['bar', 1]]), tower(2, [['bar', 2], ['bar', 2], ['stack', 2], ['coin', 1]])] },
+];
+// (Jackpot: second tower on ped1 merges on top of the column)
+
+// ---------- game state ----------
+let engine, world, golds, peds, levelIdx = 0, balls = 0, maxBalls = 0;
+let taps = [], shots = [], parts = [], flyCoins = [], texts = [], rings = [];
+let bank = 0, bankShow = 0, bankBump = 0, levelGain = 0;
+let state = 'play'; // play | win | fail
+let stateT = 0, frame = 0, lastImpactF = -9999, shake = 0, recoil = 0, aimAng = -Math.PI / 2;
+let live = false, shotId = 0, hintOn = false, tipT = 0, endTimer = 0;
+const clearedThisShot = {};
+let combo = {n: 0, f: 0, peds: new Set()};
+
+function loadLevel(i) {
+  levelIdx = (i + LEVELS.length) % LEVELS.length;
+  const L = LEVELS[levelIdx];
+  seed = 1234 + levelIdx * 77;
+  engine = Engine.create({positionIterations: 12, velocityIterations: 10, constraintIterations: 4});
+  engine.gravity.y = 1; engine.gravity.scale = 0.0015;
+  world = engine.world;
+  Events.on(engine, 'collisionStart', onCollide);
+  golds = []; peds = [];
+  shots = []; taps = []; parts = []; flyCoins = []; texts = []; rings = [];
+  state = 'play'; stateT = 0; frame = 0; lastImpactF = -9999; endTimer = 0; levelGain = 0;
+  balls = maxBalls = L.balls;
+  hintOn = !!L.hint; tipT = L.tip ? 200 : 0;
+  L.peds.forEach((p, idx) => {
+    const plank = Bodies.rectangle(p.x, p.y + 8, p.w, 16, {isStatic: true, friction: 0.9, frictionStatic: 1, label: 'ped'});
+    Composite.add(world, plank);
+    peds.push({...p, idx, body: plank, count: 0, cleared: false, flash: 0});
+  });
+  // stack towers; track current top height per pedestal
+  const topY = peds.map(p => p.y);
+  L.towers.forEach(t => {
+    const p = peds[t.pi];
+    t.layers.forEach(([kind, n]) => {
+      if (kind === 'pillar') {
+        const ph = n * 30;
+        addGold('pillar', p.x + (t.dx || 0), topY[t.pi] - ph / 2 - 0.5, p, ph, n);
+        topY[t.pi] -= ph + 0.5; return;
+      }
+      const k = KIND[kind];
+      const w = k.w || k.r * 2, h = k.h || k.r * 2;
+      const gap = 1, total = n * w + (n - 1) * gap;
+      const yC = topY[t.pi] - h / 2 - 0.5;
+      for (let j = 0; j < n; j++) {
+        const x = p.x + (t.dx || 0) - total / 2 + w / 2 + j * (w + gap);
+        addGold(kind, x, yC, p);
+      }
+      topY[t.pi] -= h + 0.5;
+    });
+  });
+  // settle silently
+  live = false;
+  for (let s = 0; s < 90; s++) Engine.update(engine, 1000 / 60);
+  golds.forEach(g => { Body.setVelocity(g.body, {x: 0, y: 0}); Body.setAngularVelocity(g.body, 0); });
+  live = true;
+}
+
+function addGold(kind, x, y, ped, hh, units) {
+  const k = KIND[kind];
+  const opts = {friction: 0.7, frictionStatic: 1.2, restitution: 0.02, density: 0.004, slop: 0.02, label: BALL_LABEL};
+  let b;
+  if (kind === 'coin') b = Bodies.polygon(x, y, 12, k.r, opts);
+  else if (kind === 'bar') {
+    const vs = [{x: -k.w / 2, y: k.h / 2}, {x: k.w / 2, y: k.h / 2}, {x: k.w / 2 - 6, y: -k.h / 2}, {x: -k.w / 2 + 6, y: -k.h / 2}];
+    b = Bodies.fromVertices(x, y, [vs], opts);
+  } else b = Bodies.rectangle(x, y, k.w, hh || k.h, opts);
+  Composite.add(world, b);
+  ped.count++;
+  const g = {kind, body: b, ped, homeTop: ped.y, w: k.w || k.r * 2, h: hh || k.h || k.r * 2, val: k.val * (units || 1), flash: 0, jit: [rnd(), rnd(), rnd(), rnd(), rnd(), rnd()]};
+  b.plugin.g = g;
+  golds.push(g);
+  return g;
+}
+
+// ---------- shooting ----------
+const PIVOT = {x: 195, y: 900};
+function muzzle(ang) { return {x: PIVOT.x + Math.cos(ang) * 150, y: PIVOT.y + Math.sin(ang) * 150}; }
+
+function shoot(x, y) {
+  if (state !== 'play' || balls <= 0) return false;
+  balls--; hintOn = false;
+  aimAng = Math.atan2(y - PIVOT.y, x - PIVOT.x);
+  aimAng = Math.max(-Math.PI + 0.35, Math.min(-0.35, aimAng));
+  const m = muzzle(aimAng);
+  taps.push({x, y, t: 0});
+  shots.push({x0: m.x, y0: m.y, x: m.x, y: m.y, tx: x, ty: y, t: 0, dur: 11, id: ++shotId, hit: false});
+  recoil = 1;
+  for (let i = 0; i < 14; i++) {
+    const a = aimAng + (fx() - 0.5) * 1.2, s = 2 + fx() * 5;
+    parts.push({x: m.x, y: m.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 18 + fx() * 10, max: 28, r: 6 + fx() * 8, c: fx() < 0.5 ? '#FFE27A' : '#FF9F2E', g: 0, kind: 'puff'});
+  }
+  return true;
+}
+
+function impact(s) {
+  s.hit = true;
+  lastImpactF = frame;
+  const P0 = {x: s.tx, y: s.ty};
+  const R = 42, K = 11;
+  let touched = 0;
+  golds.forEach(g => {
+    const b = g.body;
+    const cx = Math.max(b.bounds.min.x, Math.min(P0.x, b.bounds.max.x));
+    const cy = Math.max(b.bounds.min.y, Math.min(P0.y, b.bounds.max.y));
+    const d = Math.hypot(P0.x - cx, P0.y - cy);
+    if (d > R) return;
+    let vx = b.position.x - P0.x, vy = b.position.y - P0.y;
+    let len = Math.hypot(vx, vy);
+    if (len < 5) { vx = (rnd() < 0.5 ? -1 : 1); vy = 0; len = 1; }
+    vx /= len; vy /= len;
+    const f = 1 - (d / R) * 0.55;
+    if (g.kind === 'pillar') {
+      // tall wobbly stack: tip it over like a tree, away from the shot
+      const sx = Math.abs(b.position.x - P0.x) > 2 ? Math.sign(b.position.x - P0.x) : (rnd() < 0.5 ? -1 : 1);
+      const arm = Math.max(0, b.position.y - cy) / (g.h / 2); // 0 at centre, 1 at top
+      Body.setVelocity(b, {x: b.velocity.x + sx * K * 0.12 * f, y: b.velocity.y});
+      Body.setAngularVelocity(b, b.angularVelocity + sx * PILLAR_SPIN * (0.35 + arm) * f);
+    } else {
+      Body.setVelocity(b, {x: b.velocity.x + vx * K * f, y: b.velocity.y + vy * K * 0.45 * f - 3.2 * f});
+      Body.setAngularVelocity(b, b.angularVelocity + (vx >= 0 ? 1 : -1) * 0.12 * f);
+    }
+    g.flash = 8; g.shot = s.id;
+    touched++;
+  });
+  shake = Math.max(shake, touched ? 9 : 4);
+  rings.push({x: P0.x, y: P0.y, t: 0, max: 18});
+  for (let i = 0; i < (touched ? 18 : 8); i++) {
+    const a = fx() * Math.PI * 2, sp = 3 + fx() * 7;
+    parts.push({x: P0.x, y: P0.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 2, life: 20 + fx() * 14, max: 34, r: 2 + fx() * 3.5, c: fx() < 0.6 ? '#FFF3A8' : '#FFB627', g: 0.25, kind: 'spark'});
+  }
+  if (touched) for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (fx() - 0.5) * 2.8, sp = 4 + fx() * 7;
+    parts.push({x: P0.x, y: P0.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 34 + fx() * 16, max: 50, r: 6 + fx() * 4, c: '#FFD21F', g: 0.4, kind: 'coin', spin: fx() * 6});
+  }
+  // the ball bounces back toward camera and drops
+  parts.push({x: P0.x, y: P0.y, vx: (fx() - 0.5) * 4, vy: -5, life: 40, max: 40, r: 17, c: '#2D3E66', g: 0.55, kind: 'ball'});
+  if (!touched) texts.push({x: P0.x, y: P0.y - 20, s: 'Miss', size: 22, life: 40, max: 40, c: '#FFFFFF'});
+}
+
+// a falling tall stack smashes whatever it lands on (the chain topple)
+function onCollide(ev) {
+  if (!live) return;
+  ev.pairs.forEach(pr => {
+    [[pr.bodyA, pr.bodyB], [pr.bodyB, pr.bodyA]].forEach(([a, o]) => {
+      const ga = a.plugin && a.plugin.g, go = o.plugin && o.plugin.g;
+      if (!ga || !go || ga.kind !== 'pillar' || go.ped === ga.ped || go.smashed) return;
+      const w = a.angularVelocity;
+      if (Math.abs(w) < 0.012 && a.speed < 2.5) return;
+      const sx = Math.sign(w) || Math.sign(a.velocity.x) || 1;
+      go.smashed = true; go.flash = 8; a.collisionFilter.group = -1; if (go.kind !== 'pillar') o.collisionFilter.group = -1;
+      if (go.kind === 'pillar') Body.setAngularVelocity(o, o.angularVelocity + sx * 0.06);
+      else Body.setVelocity(o, {x: o.velocity.x + sx * (16 + rnd() * 6), y: o.velocity.y - 6 - rnd() * 4});
+      // smash neighbours of the hit piece on that pedestal too
+      golds.forEach(n => {
+        if (n === go || n.ped !== go.ped || n.kind === 'pillar') return;
+        const d = Math.hypot(n.body.position.x - o.position.x, n.body.position.y - o.position.y);
+        if (!n.smashed) { n.flash = 6; n.smashed = true; n.body.collisionFilter.group = -1; const f = Math.max(0.85, 1 - d / 300); Body.setVelocity(n.body, {x: n.body.velocity.x + sx * (14 + rnd() * 6) * f, y: n.body.velocity.y - (5 + rnd() * 4) * f}); }
+      });
+      const cp = pr.collision.supports && pr.collision.supports[0] || o.position;
+      rings.push({x: cp.x, y: cp.y, t: 0, max: 18});
+      shake = Math.max(shake, 12);
+    });
+  });
+}
+
+// ---------- collect ----------
+function collect(g) {
+  Composite.remove(world, g.body);
+  golds.splice(golds.indexOf(g), 1);
+  const p = g.body.position;
+  const val = g.val;
+  bank += 0; // added when coins land
+  levelGain += val;
+  const n = g.kind === 'bar' ? 10 : g.kind === 'coin' ? 5 : g.kind === 'pillar' ? 22 : 7;
+  for (let i = 0; i < n; i++) {
+    const a = -Math.PI / 2 + (fx() - 0.5) * 2.4, sp = 4 + fx() * 6;
+    flyCoins.push({x: Math.max(10, Math.min(W - 10, p.x)), y: Math.min(H - 60, p.y), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: 0, delay: 14 + i * 2 + fx() * 8, val: i < n - 1 ? Math.floor(val / n) : val - Math.floor(val / n) * (n - 1), spin: fx() * 6, r: 9 + fx() * 3});
+  }
+  for (let i = 0; i < 10; i++) {
+    const a = fx() * Math.PI * 2, sp = 2 + fx() * 5;
+    parts.push({x: p.x, y: Math.min(H - 60, p.y), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 2, life: 22 + fx() * 10, max: 32, r: 2 + fx() * 3, c: '#FFE066', g: 0.2, kind: 'spark'});
+  }
+  const tx = p.x, ty = Math.min(H - 120, p.y) - 10;
+  const near = texts.find(t => t.val && t.max - t.life < 30 && Math.hypot(t.x - tx, t.y - ty) < 110);
+  if (near) { // merge into one growing jackpot number
+    near.val += val; near.s = '+' + near.val.toLocaleString('en-US');
+    near.size = Math.min(54, near.size + 3); near.life = near.max; near.bump = 8;
+  } else texts.push({x: tx, y: ty, val, s: '+' + val.toLocaleString('en-US'), size: g.kind === 'pillar' ? 40 : g.kind === 'bar' ? 34 : 30, life: 60, max: 60, c: '#FFE14D'});
+  // combos
+  if (frame - combo.f < 40) combo.n++; else { combo.n = 1; combo.peds = new Set(); }
+  combo.f = frame;
+  // pedestal cleared?
+  const ped = g.ped; ped.count--;
+  if (ped.count <= 0 && !ped.cleared) {
+    ped.cleared = true; ped.flash = 30;
+    combo.peds.add(ped.idx);
+    texts.push({x: ped.x, y: ped.y + 40, s: 'CLEAR!', size: 26, life: 60, max: 60, c: '#7CFF6B'});
+    if (combo.peds.size >= 2) {
+      texts.push({x: W / 2, y: 300, s: combo.peds.size >= 3 ? 'TRIPLE CLEAR!' : 'DOUBLE CLEAR!', size: 44, life: 80, max: 80, c: '#FF7A1A', big: true});
+      shake = 14;
+    }
+  }
+  if (combo.n === 4) texts.push({x: W / 2, y: 240, s: 'JACKPOT!', size: 50, life: 70, max: 70, c: '#FFD21F', big: true});
+}
+
+// ---------- update ----------
+function update() {
+  frame++;
+  if (state === 'play' || state === 'fail' || state === 'win') Engine.update(engine, 1000 / 60);
+  // shots
+  for (let i = shots.length - 1; i >= 0; i--) {
+    const s = shots[i]; s.t++;
+    const k = Math.min(1, s.t / s.dur);
+    s.x = s.x0 + (s.tx - s.x0) * k; s.y = s.y0 + (s.ty - s.y0) * k - Math.sin(k * Math.PI) * 30;
+    if (k >= 1 && !s.hit) { impact(s); shots.splice(i, 1); }
+  }
+  // falling detection
+  for (let i = golds.length - 1; i >= 0; i--) {
+    const g = golds[i], p = g.body.position;
+    if (g.flash > 0) g.flash--;
+    const toppled = g.kind === 'pillar' && Math.abs(Math.sin(g.body.angle)) > 0.4 && g.body.speed < 0.8 && Math.abs(g.body.angularVelocity) < 0.01;
+    if (p.y > g.homeTop + 45 || p.x < -30 || p.x > W + 30 || p.y > H || toppled) collect(g);
+  }
+  peds.forEach(p => { if (p.flash > 0) p.flash--; });
+  // particles
+  parts.forEach(p => { p.x += p.vx; p.y += p.vy; p.vy += p.g; p.vx *= 0.96; if (p.kind === 'puff') p.vy *= 0.94; p.life--; });
+  parts = parts.filter(p => p.life > 0);
+  const tgt = {x: 130, y: 51};
+  flyCoins.forEach(c => {
+    c.t++; c.spin += 0.3;
+    if (c.t < c.delay) { c.x += c.vx; c.y += c.vy; c.vy += 0.35; c.vx *= 0.97; }
+    else {
+      const dx = tgt.x - c.x, dy = tgt.y - c.y, d = Math.hypot(dx, dy);
+      const sp = Math.min(d, 10 + (c.t - c.delay) * 1.6);
+      c.vx = c.vx * 0.8 + dx / (d || 1) * sp * 0.2 * 5; c.vy = c.vy * 0.8 + dy / (d || 1) * sp * 0.2 * 5;
+      const v = Math.hypot(c.vx, c.vy); if (v > sp) { c.vx *= sp / v; c.vy *= sp / v; }
+      c.x += c.vx; c.y += c.vy;
+      if (d < 14) { c.done = true; bank += c.val; bankBump = 1; }
+    }
+  });
+  flyCoins = flyCoins.filter(c => !c.done);
+  texts.forEach(t => { t.life--; t.y -= t.big ? 0.3 : 1.1; });
+  texts = texts.filter(t => t.life > 0);
+  taps.forEach(t => t.t++); taps = taps.filter(t => t.t < 24);
+  rings.forEach(r => r.t++); rings = rings.filter(r => r.t < r.max);
+  // bank roll
+  if (bankShow < bank) bankShow = Math.min(bank, bankShow + Math.max(37, Math.ceil((bank - bankShow) * 0.14)));
+  bankBump *= 0.85;
+  shake *= 0.85; recoil *= 0.82;
+  if (tipT > 0) tipT--;
+  // end conditions
+  if (state === 'play') {
+    if (golds.length === 0 && shots.length === 0) {
+      endTimer++;
+      if (endTimer > 35) { state = 'win'; stateT = 0; winBurst(); }
+    } else if (balls === 0 && shots.length === 0) {
+      const quiet = golds.every(g => g.body.speed < 0.25 && Math.abs(g.body.angularVelocity) < 0.02);
+      const since = frame - lastImpactF;
+      if ((quiet && since > 70) || since > 260) { state = 'fail'; stateT = 0; }
+    } else endTimer = 0;
+  } else stateT++;
+  if (state === 'win' && stateT % 6 === 0 && stateT < 90) {
+    for (let i = 0; i < 3; i++) parts.push({x: fx() * W, y: -20, vx: (fx() - 0.5) * 2, vy: 2 + fx() * 3, life: 120, max: 120, r: 10 + fx() * 5, c: '#FFD21F', g: 0.12, kind: 'coin', spin: fx() * 6});
+  }
+}
+
+function winBurst() {
+  shake = 10;
+  for (let i = 0; i < 70; i++) {
+    const a = fx() * Math.PI * 2, sp = 4 + fx() * 12;
+    parts.push({x: W / 2, y: 330, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 4, life: 70 + fx() * 40, max: 110, r: 8 + fx() * 7, c: '#FFD21F', g: 0.3, kind: 'coin', spin: fx() * 6});
+  }
+}
+
+// ---------- drawing helpers ----------
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function txt(s, x, y, size, fill, stroke, align = 'center', sw) {
+  ctx.font = `${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  if (stroke) { ctx.lineWidth = sw || size * 0.22; ctx.strokeStyle = stroke; ctx.strokeText(s, x, y); }
+  ctx.fillStyle = fill; ctx.fillText(s, x, y);
+}
+
+let bg = null;
+function buildBg() {
+  bg = document.createElement('canvas'); bg.width = W * 2; bg.height = H * 2;
+  const b = bg.getContext('2d'); b.scale(2, 2);
+  let gr = b.createLinearGradient(0, 0, 0, 260);
+  gr.addColorStop(0, '#2E9BE6'); gr.addColorStop(1, '#8FD8F7');
+  b.fillStyle = gr; b.fillRect(0, 0, W, 270);
+  // sun
+  const sg = b.createRadialGradient(330, 150, 5, 330, 150, 90);
+  sg.addColorStop(0, 'rgba(255,248,190,1)'); sg.addColorStop(0.3, 'rgba(255,236,140,0.8)'); sg.addColorStop(1, 'rgba(255,236,140,0)');
+  b.fillStyle = sg; b.fillRect(220, 40, 220, 220);
+  // clouds
+  b.fillStyle = 'rgba(255,255,255,0.85)';
+  [[60, 175, 1], [250, 205, 0.8], [140, 225, 0.6]].forEach(([x, y, s]) => {
+    b.beginPath(); b.ellipse(x, y, 34 * s, 12 * s, 0, 0, 7); b.ellipse(x + 22 * s, y - 8 * s, 22 * s, 14 * s, 0, 0, 7); b.ellipse(x - 20 * s, y - 4 * s, 18 * s, 10 * s, 0, 0, 7); b.fill();
+  });
+  // sea
+  gr = b.createLinearGradient(0, 236, 0, 285);
+  gr.addColorStop(0, '#1A8FD6'); gr.addColorStop(0.6, '#22C3D8'); gr.addColorStop(1, '#6FE3D9');
+  b.fillStyle = gr; b.fillRect(0, 238, W, 50);
+  b.strokeStyle = 'rgba(255,255,255,0.5)'; b.lineWidth = 2;
+  for (let i = 0; i < 9; i++) { b.beginPath(); b.moveTo(i * 47 + 5, 255 + (i % 3) * 8); b.lineTo(i * 47 + 25, 255 + (i % 3) * 8); b.stroke(); }
+  // sand
+  gr = b.createLinearGradient(0, 280, 0, H);
+  gr.addColorStop(0, '#FBE3A0'); gr.addColorStop(0.35, '#F6CF78'); gr.addColorStop(1, '#E7AE55');
+  b.fillStyle = gr;
+  b.beginPath(); b.moveTo(0, 284); for (let x = 0; x <= W; x += 30) b.lineTo(x, 282 + Math.sin(x * 0.05) * 3); b.lineTo(W, H); b.lineTo(0, H); b.fill();
+  // sand speckles / ripples
+  let s2 = 99; const r2 = () => { s2 = (s2 * 16807) % 2147483647; return s2 / 2147483647; };
+  for (let i = 0; i < 260; i++) {
+    const y = 300 + r2() * (H - 300), x = r2() * W;
+    b.fillStyle = r2() < 0.5 ? 'rgba(200,130,50,0.25)' : 'rgba(255,245,200,0.5)';
+    b.beginPath(); b.ellipse(x, y, 1.5 + r2() * 2.5 * (y / H + 0.3), 1 + r2(), 0, 0, 7); b.fill();
+  }
+  b.strokeStyle = 'rgba(205,140,60,0.22)'; b.lineWidth = 3;
+  for (let i = 0; i < 14; i++) {
+    const y = 320 + i * 38 + r2() * 10, x = r2() * W;
+    b.beginPath(); b.moveTo(x - 50, y); b.quadraticCurveTo(x, y - 8, x + 50, y); b.stroke();
+  }
+  // starfish
+  [[50, 700], [345, 650], [300, 760]].forEach(([x, y]) => {
+    b.fillStyle = '#FF8A5B'; b.beginPath();
+    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr2 = i % 2 ? 4 : 10; b.lineTo(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2); }
+    b.fill();
+  });
+  // palms
+  function palm(x, y, s, flip) {
+    b.save(); b.translate(x, y); b.scale(flip ? -s : s, s);
+    b.strokeStyle = '#9B6A3A'; b.lineWidth = 7; b.lineCap = 'round';
+    b.beginPath(); b.moveTo(0, 0); b.quadraticCurveTo(8, -40, 0, -85); b.stroke();
+    b.fillStyle = '#2FAE4A';
+    for (let i = 0; i < 6; i++) {
+      const a = -Math.PI / 2 + (i - 2.5) * 0.55;
+      b.save(); b.translate(0, -85); b.rotate(a + Math.PI / 2);
+      b.beginPath(); b.ellipse(0, -22, 7, 26, 0, 0, 7); b.fill(); b.restore();
+    }
+    b.fillStyle = '#7A4A22'; b.beginPath(); b.arc(-3, -82, 4, 0, 7); b.arc(4, -80, 4, 0, 7); b.fill();
+    b.restore();
+  }
+  palm(25, 300, 1.1, false); palm(70, 290, 0.75, true); palm(365, 300, 1.15, true); palm(320, 288, 0.7, false);
+}
+
+function drawGold(g) {
+  const b = g.body;
+  ctx.save(); ctx.translate(b.position.x, b.position.y); ctx.rotate(b.angle);
+  const w = g.w, h = g.h;
+  // shadow
+  ctx.fillStyle = 'rgba(120,70,10,0.25)';
+  if (g.kind === 'coin') {
+    ctx.beginPath(); ctx.arc(1.5, 2.5, w / 2, 0, 7); ctx.fill();
+    let gr = ctx.createRadialGradient(-4, -5, 2, 0, 0, w / 2);
+    gr.addColorStop(0, '#FFF6B0'); gr.addColorStop(0.45, '#FFD23A'); gr.addColorStop(1, '#E39A12');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, w / 2, 0, 7); ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#A8650C'; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, w / 2 - 4, 0, 7); ctx.strokeStyle = '#C9830F'; ctx.lineWidth = 1.6; ctx.stroke();
+    txt('$', 0, 1, 15, '#C17A0A', null);
+  } else if (g.kind === 'bar') {
+    const t = 6;
+    ctx.beginPath(); ctx.moveTo(-w / 2 + 2, h / 2 + 2); ctx.lineTo(w / 2 + 2, h / 2 + 2); ctx.lineTo(w / 2 - t + 2, -h / 2 + 2); ctx.lineTo(-w / 2 + t + 2, -h / 2 + 2); ctx.fill();
+    let gr = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
+    gr.addColorStop(0, '#FFF0A0'); gr.addColorStop(0.35, '#FFD23A'); gr.addColorStop(1, '#D88A0E');
+    ctx.fillStyle = gr;
+    ctx.beginPath(); ctx.moveTo(-w / 2, h / 2); ctx.lineTo(w / 2, h / 2); ctx.lineTo(w / 2 - t, -h / 2); ctx.lineTo(-w / 2 + t, -h / 2); ctx.closePath(); ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#A0600A'; ctx.lineJoin = 'round'; ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,230,0.75)'; ctx.fillRect(-w / 2 + t + 3, -h / 2 + 3, w - 2 * t - 6, 3);
+    ctx.strokeStyle = 'rgba(160,96,10,0.55)'; ctx.lineWidth = 1.5; rr(-9, -2, 18, 8, 2); ctx.stroke();
+  } else {
+    ctx.fillRect(-w / 2 + 2, -h / 2 + 2, w, h);
+    const lines = Math.round(h / 5.2);
+    const lh = h / lines;
+    for (let i = 0; i < lines; i++) {
+      const off = (g.jit[i % 6] - 0.5) * 3;
+      const y = -h / 2 + i * lh;
+      let gr = ctx.createLinearGradient(-w / 2, 0, w / 2, 0);
+      gr.addColorStop(0, '#E8A51A'); gr.addColorStop(0.3, '#FFE680'); gr.addColorStop(0.55, '#FFD23A'); gr.addColorStop(1, '#C9800C');
+      ctx.fillStyle = gr; rr(-w / 2 + off, y, w, lh + 0.4, 2.5); ctx.fill();
+      ctx.strokeStyle = '#A8650C'; ctx.lineWidth = 1.2; ctx.stroke();
+    }
+  }
+  if (g.flash > 0) {
+    ctx.globalAlpha = g.flash / 8 * 0.3; ctx.fillStyle = '#FFE680';
+    if (g.kind === 'coin') { ctx.beginPath(); ctx.arc(0, 0, w / 2, 0, 7); ctx.fill(); } else ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+}
+
+function drawPed(p) {
+  // post
+  const px = p.x, top = p.y;
+  const ph = Math.max(50, Math.min(96, 735 - top));
+  ctx.fillStyle = 'rgba(150,90,30,0.28)'; ctx.beginPath(); ctx.ellipse(px + 6, top + ph + 16, 38, 10, 0, 0, 7); ctx.fill();
+  let gr = ctx.createLinearGradient(px - 14, 0, px + 14, 0);
+  gr.addColorStop(0, '#1F5FC4'); gr.addColorStop(0.45, '#4D9BFF'); gr.addColorStop(1, '#1A4BA0');
+  ctx.fillStyle = gr; rr(px - 12, top + 14, 24, ph, 4); ctx.fill();
+  ctx.fillStyle = '#F08A2B'; rr(px - 17, top + 30, 34, 9, 4); ctx.fill(); rr(px - 21, top + ph + 4, 42, 12, 5); ctx.fill();
+  ctx.fillStyle = '#FFC15A'; ctx.fillRect(px - 15, top + 31, 30, 2);
+  // plank
+  gr = ctx.createLinearGradient(0, top, 0, top + 16);
+  gr.addColorStop(0, '#F59A4A'); gr.addColorStop(0.5, '#D9692A'); gr.addColorStop(1, '#A94E1C');
+  ctx.fillStyle = gr; rr(p.x - p.w / 2, top, p.w, 16, 5); ctx.fill();
+  ctx.fillStyle = 'rgba(255,220,160,0.6)'; ctx.fillRect(p.x - p.w / 2 + 5, top + 2, p.w - 10, 2);
+  if (p.flash > 0) {
+    ctx.globalAlpha = p.flash / 30; ctx.fillStyle = '#FFF27A'; rr(p.x - p.w / 2 - 4, top - 4, p.w + 8, 24, 8); ctx.fill(); ctx.globalAlpha = 1;
+  }
+}
+
+function drawCannon() {
+  const ang = aimAng, rc = recoil * 16;
+  ctx.save(); ctx.translate(PIVOT.x, PIVOT.y); ctx.rotate(ang + Math.PI / 2);
+  ctx.translate(0, rc);
+  // barrel (pointing up in local coords)
+  let gr = ctx.createLinearGradient(-48, 0, 48, 0);
+  gr.addColorStop(0, '#163E9C'); gr.addColorStop(0.35, '#3C86F0'); gr.addColorStop(0.55, '#5FA2FF'); gr.addColorStop(1, '#133A8E');
+  ctx.fillStyle = gr;
+  ctx.beginPath(); ctx.moveTo(-50, 10); ctx.lineTo(-38, -150); ctx.lineTo(38, -150); ctx.lineTo(50, 10); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#F08A2B'; rr(-44, -110, 88, 14, 6); ctx.fill(); rr(-47, -40, 94, 14, 6); ctx.fill();
+  ctx.fillStyle = 'rgba(255,220,150,0.7)'; ctx.fillRect(-40, -108, 80, 3); ctx.fillRect(-43, -38, 86, 3);
+  // muzzle
+  ctx.fillStyle = '#2A62D0'; ctx.beginPath(); ctx.ellipse(0, -152, 44, 15, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#F08A2B'; ctx.beginPath(); ctx.ellipse(0, -152, 40, 12, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#123070'; ctx.beginPath(); ctx.ellipse(0, -152, 30, 8, 0, 0, 7); ctx.fill();
+  ctx.restore();
+  // base
+  gr = ctx.createLinearGradient(0, H - 70, 0, H);
+  gr.addColorStop(0, '#F59A4A'); gr.addColorStop(1, '#B9561F');
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.ellipse(PIVOT.x, H + 8, 120, 62, 0, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = '#1F5FC4'; ctx.beginPath(); ctx.ellipse(PIVOT.x, H + 8, 92, 40, 0, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = '#FFC15A'; for (let i = 0; i < 7; i++) { const a = Math.PI + (i + 0.5) * Math.PI / 7; ctx.beginPath(); ctx.arc(PIVOT.x + Math.cos(a) * 106, H + 8 + Math.sin(a) * 52, 4, 0, 7); ctx.fill(); }
+}
+
+function drawCoinIcon(x, y, r, spin = 0) {
+  const sx = Math.abs(Math.cos(spin)) * 0.75 + 0.25;
+  ctx.save(); ctx.translate(x, y); ctx.scale(sx, 1);
+  ctx.fillStyle = '#B86E0A'; ctx.beginPath(); ctx.arc(0, r * 0.12, r, 0, 7); ctx.fill();
+  let gr = ctx.createRadialGradient(-r * 0.3, -r * 0.4, 1, 0, 0, r);
+  gr.addColorStop(0, '#FFF6B0'); gr.addColorStop(0.5, '#FFD23A'); gr.addColorStop(1, '#E8A015');
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, r, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#C9830F'; ctx.lineWidth = Math.max(1, r * 0.14); ctx.beginPath(); ctx.arc(0, 0, r * 0.68, 0, 7); ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- HUD buttons ----------
+const BTN = {
+  restart: {x: 338, y: 30, w: 44, h: 44},
+  prev: {x: 300, y: 84, w: 34, h: 28},
+  next: {x: 340, y: 84, w: 34, h: 28},
+  popup: {x: 105, y: 500, w: 180, h: 64},
+};
+function hit(b, x, y) { return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h; }
+
+function drawHUD() {
+  // balls badge
+  ctx.save();
+  ctx.fillStyle = '#0F2F7A'; rr(12, 30, 86, 62, 14); ctx.fill();
+  let gr = ctx.createLinearGradient(0, 28, 0, 88);
+  gr.addColorStop(0, '#4D9BFF'); gr.addColorStop(1, '#1E5BD8');
+  ctx.fillStyle = gr; rr(12, 26, 86, 62, 14); ctx.fill();
+  ctx.strokeStyle = '#0F2F7A'; ctx.lineWidth = 3; ctx.stroke();
+  ctx.fillStyle = '#F08A2B'; rr(22, 18, 66, 22, 8); ctx.fill(); ctx.strokeStyle = '#8A3E0E'; ctx.lineWidth = 2; ctx.stroke();
+  txt('BALLS', 55, 29.5, 15, '#FFFFFF', '#8A3E0E', 'center', 3);
+  const pulse = balls <= 1 && state === 'play' ? 1 + Math.sin(frame * 0.25) * 0.08 : 1;
+  ctx.save(); ctx.translate(55, 64); ctx.scale(pulse, pulse);
+  // ball icon
+  ctx.fillStyle = '#2D3E66'; ctx.beginPath(); ctx.arc(-20, 0, 9, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.beginPath(); ctx.arc(-23, -3, 3, 0, 7); ctx.fill();
+  txt(String(balls), 10, 1, 32, balls <= 1 ? '#FFD0C0' : '#FFFFFF', '#0F2F7A', 'center', 6);
+  ctx.restore();
+  ctx.restore();
+
+  // coin counter (center)
+  const bs = 1 + bankBump * 0.18;
+  ctx.save(); ctx.translate(208, 52); ctx.scale(bs, bs);
+  ctx.fillStyle = '#0F2F7A'; rr(-92, -18, 186, 42, 21); ctx.fill();
+  ctx.fillStyle = 'rgba(20,50,130,0.88)'; rr(-92, -22, 186, 42, 21); ctx.fill();
+  ctx.strokeStyle = '#FFD23A'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.restore();
+  drawCoinIcon(130 + (1 - bs) * 60, 51, 22 * bs, bankBump * 2.5);
+  txt(Math.round(bankShow).toLocaleString('en-US'), 226, 51, 27 * bs, '#FFE14D', '#5A2E00', 'center', 5);
+  txt('LEVEL ' + (levelIdx + 1), 208, 92, 18, '#FFFFFF', '#164AA8', 'center', 5);
+
+  // restart
+  const r = BTN.restart;
+  ctx.fillStyle = '#0F2F7A'; ctx.beginPath(); ctx.arc(r.x + 22, r.y + 25, 22, 0, 7); ctx.fill();
+  gr = ctx.createLinearGradient(0, r.y, 0, r.y + 44); gr.addColorStop(0, '#4D9BFF'); gr.addColorStop(1, '#1E5BD8');
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(r.x + 22, r.y + 22, 21, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#0F2F7A'; ctx.lineWidth = 2.5; ctx.stroke();
+  ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(r.x + 22, r.y + 22, 10, -Math.PI * 0.25, Math.PI * 1.35); ctx.stroke();
+  ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.moveTo(r.x + 31, r.y + 8); ctx.lineTo(r.x + 33, r.y + 20); ctx.lineTo(r.x + 22, r.y + 16); ctx.fill();
+  // debug prev / next
+  if (!window.__clean) {
+    ctx.globalAlpha = 0.55;
+    [['prev', '<'], ['next', '>']].forEach(([k, s]) => { const b = BTN[k]; ctx.fillStyle = '#164AA8'; rr(b.x, b.y, b.w, b.h, 8); ctx.fill(); txt(s, b.x + b.w / 2, b.y + b.h / 2 + 1, 18, '#FFFFFF', null); });
+    ctx.globalAlpha = 1;
+  }
+}
+
+function drawPopup() {
+  const k = Math.min(1, stateT / 12), e = 1 - Math.pow(1 - k, 3);
+  ctx.fillStyle = `rgba(10,40,110,${0.45 * e})`; ctx.fillRect(0, 0, W, H);
+  const sc = 0.6 + 0.4 * e + (state === 'win' ? Math.sin(Math.min(1, stateT / 20) * Math.PI) * 0.06 : 0);
+  ctx.save(); ctx.translate(W / 2, 420); ctx.scale(sc, sc); ctx.translate(-W / 2, -420);
+  ctx.fillStyle = '#0F2F7A'; rr(45, 290, 300, 300, 28); ctx.fill();
+  let gr = ctx.createLinearGradient(0, 284, 0, 580); gr.addColorStop(0, '#4D9BFF'); gr.addColorStop(1, '#1E5BD8');
+  ctx.fillStyle = gr; rr(45, 284, 300, 300, 28); ctx.fill();
+  ctx.strokeStyle = '#0F2F7A'; ctx.lineWidth = 4; ctx.stroke();
+  const title = state === 'win' ? 'LEVEL CLEAR!' : 'OUT OF BALLS!';
+  ctx.fillStyle = state === 'win' ? '#F08A2B' : '#E8483A'; rr(30, 262, 330, 58, 18); ctx.fill(); ctx.strokeStyle = '#7A2A0A'; ctx.lineWidth = 3; ctx.stroke();
+  txt(title, W / 2, 292, 36, '#FFFFFF', '#7A2A0A', 'center', 7);
+  if (state === 'win') {
+    drawCoinIcon(W / 2, 380, 34, frame * 0.08);
+    txt('+' + levelGain.toLocaleString('en-US'), W / 2, 445, 44, '#FFE14D', '#5A2E00', 'center', 8);
+  } else {
+    txt(golds.length + ' gold left!', W / 2, 375, 30, '#FFFFFF', '#0F2F7A', 'center', 6);
+    // empty ball icon
+    drawBall(W / 2, 438, 26, 1);
+    ctx.strokeStyle = '#E8483A'; ctx.lineWidth = 7; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(W / 2 - 22, 416); ctx.lineTo(W / 2 + 22, 460); ctx.moveTo(W / 2 + 22, 416); ctx.lineTo(W / 2 - 22, 460); ctx.stroke();
+  }
+  const b = BTN.popup;
+  ctx.fillStyle = '#1E7A1E'; rr(b.x, b.y + 6, b.w, b.h, 20); ctx.fill();
+  gr = ctx.createLinearGradient(0, b.y, 0, b.y + b.h); gr.addColorStop(0, '#7EE35A'); gr.addColorStop(1, '#2FAE2F');
+  ctx.fillStyle = gr; rr(b.x, b.y, b.w, b.h, 20); ctx.fill(); ctx.strokeStyle = '#1E6A1E'; ctx.lineWidth = 3; ctx.stroke();
+  txt(state === 'win' ? 'NEXT' : 'RETRY', W / 2, b.y + b.h / 2 + 1, 32, '#FFFFFF', '#1E6A1E', 'center', 6);
+  ctx.restore();
+}
+
+function draw() {
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+  if (!bg) buildBg();
+  ctx.save();
+  if (shake > 0.4) ctx.translate((fx() - 0.5) * shake, (fx() - 0.5) * shake);
+  ctx.drawImage(bg, -10, -10, W + 20, H + 20);
+  peds.forEach(drawPed);
+  golds.forEach(drawGold);
+  // rings
+  rings.forEach(r => {
+    const k = r.t / r.max;
+    ctx.strokeStyle = `rgba(255,240,150,${1 - k})`; ctx.lineWidth = 6 * (1 - k) + 1;
+    ctx.lineWidth = 9 * (1 - k) + 1;
+    ctx.beginPath(); ctx.arc(r.x, r.y, 14 + k * 80, 0, 7); ctx.stroke();
+    if (r.t < 7) {
+      const q = 1 - r.t / 7;
+      ctx.fillStyle = `rgba(255,140,30,${q})`; ctx.beginPath();
+      for (let i = 0; i < 16; i++) { const a = i * Math.PI / 8 + r.x, rad = (i % 2 ? 18 : 58) * (0.7 + 0.5 * (1 - q)); ctx.lineTo(r.x + Math.cos(a) * rad, r.y + Math.sin(a) * rad); }
+      ctx.fill();
+      ctx.fillStyle = `rgba(255,226,90,${q})`; ctx.beginPath(); ctx.arc(r.x, r.y, 26 * q + 8, 0, 7); ctx.fill();
+      ctx.fillStyle = `rgba(255,255,235,${q})`; ctx.beginPath(); ctx.arc(r.x, r.y, 14 * q + 4, 0, 7); ctx.fill();
+    }
+  });
+  // particles
+  parts.forEach(p => {
+    const a = Math.max(0, p.life / p.max);
+    if (p.kind === 'coin') { if (state === 'win') return; p.spin = (p.spin || 0) + 0.25; ctx.globalAlpha = Math.min(1, a * 2); drawCoinIcon(p.x, p.y, p.r, p.spin); ctx.globalAlpha = 1; return; }
+    if (p.kind === 'ball') { drawBall(p.x, p.y, p.r * (0.9 + (1 - a) * 0.4), Math.min(1, a * 2)); return; }
+    ctx.globalAlpha = p.kind === 'puff' ? a * 0.8 : a; ctx.fillStyle = p.c;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.kind === 'puff' ? p.r * (1.6 - a) : p.r, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+  });
+  // shots in flight
+  shots.forEach(s => {
+    const k = s.t / s.dur, r = 30 - k * 12;
+    ctx.globalAlpha = 0.35; ctx.fillStyle = '#FFE27A';
+    ctx.beginPath(); ctx.arc(s.x + (s.x0 - s.tx) * 0.06, s.y + (s.y0 - s.ty) * 0.06, r * 0.9, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+    drawBall(s.x, s.y, r, 1);
+  });
+  drawCannon();
+  // muzzle flash
+  if (recoil > 0.45) {
+    const m = muzzle(aimAng);
+    const gr = ctx.createRadialGradient(m.x, m.y, 2, m.x, m.y, 60 * recoil);
+    gr.addColorStop(0, 'rgba(255,255,210,1)'); gr.addColorStop(0.4, 'rgba(255,210,80,0.85)'); gr.addColorStop(1, 'rgba(255,140,30,0)');
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(m.x, m.y, 60 * recoil, 0, 7); ctx.fill();
+  }
+  // flying coins
+  flyCoins.forEach(c => drawCoinIcon(c.x, c.y, c.r, c.spin));
+  ctx.restore();
+  // float texts
+  texts.forEach(t => {
+    const a = Math.min(1, t.life / 15), age = t.max - t.life;
+    let pop = age < 8 ? 0.5 + age / 8 * 0.7 : age < 14 ? 1.2 - (age - 8) / 6 * 0.2 : 1;
+    if (t.bump) { pop *= 1 + t.bump * 0.03; t.bump--; }
+    ctx.font = `${t.size}px ${FONT}`;
+    const hw = ctx.measureText(t.s).width / 2 * pop + 8;
+    const x = Math.max(hw, Math.min(W - hw, t.x));
+    ctx.save(); ctx.globalAlpha = a; ctx.translate(x, t.y); ctx.scale(pop, pop); if (t.big) ctx.rotate(-0.05);
+    txt(t.s, 0, 0, t.size, t.c, t.c === '#FFFFFF' ? '#164AA8' : '#5A2E00', 'center', t.size * 0.2);
+    ctx.restore();
+  });
+  taps.forEach(t => {
+    const k = t.t / 24;
+    ctx.strokeStyle = `rgba(255,255,255,${0.9 * (1 - k)})`; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(t.x, t.y, 12 + k * 26, 0, 7); ctx.stroke();
+    if (window.__showHand) drawHand(t.x + 22, t.y + 26);
+  });
+  drawHUD();
+  // hint
+  if (hintOn && state === 'play') {
+    const g = golds[0] ? golds.reduce((a, b) => (b.body.position.y < a.body.position.y ? b : a)) : null;
+    const tx = g ? g.body.position.x - 10 : 195, ty = g ? g.body.position.y : 470;
+    const p = (frame % 60) / 60;
+    ctx.strokeStyle = `rgba(232,72,58,${1 - p})`; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(tx, ty, 14 + p * 30, 0, 7); ctx.stroke();
+    ctx.fillStyle = '#E8483A'; ctx.beginPath(); ctx.arc(tx, ty, 9, 0, 7); ctx.fill();
+    drawHand(tx + 10, ty + 14 + Math.sin(frame * 0.15) * 6);
+    ctx.fillStyle = '#0F2F7A'; rr(95, 413, 200, 50, 18); ctx.fill();
+    ctx.fillStyle = '#FFF6D0'; rr(95, 408, 200, 50, 18); ctx.fill(); ctx.strokeStyle = '#0F2F7A'; ctx.lineWidth = 3; ctx.stroke();
+    txt('Tap to shoot!', 195, 434, 28, '#164AA8', null);
+  }
+  if (tipT > 0 && state === 'play') {
+    ctx.globalAlpha = Math.min(1, tipT / 20);
+    ctx.fillStyle = '#0F2F7A'; rr(45, 163, 300, 48, 18); ctx.fill();
+    ctx.fillStyle = '#FFF6D0'; rr(45, 158, 300, 48, 18); ctx.fill(); ctx.strokeStyle = '#0F2F7A'; ctx.lineWidth = 3; ctx.stroke();
+    txt(LEVELS[levelIdx].tip, 195, 183, 24, '#164AA8', null);
+    ctx.globalAlpha = 1;
+  }
+  if (state !== 'play' && stateT > 8) drawPopup();
+  if (state === 'win') parts.forEach(p => { if (p.kind !== 'coin') return; p.spin = (p.spin || 0) + 0.25; ctx.globalAlpha = Math.min(1, p.life / p.max * 2); drawCoinIcon(p.x, p.y, p.r, p.spin); ctx.globalAlpha = 1; });
+}
+
+function drawBall(x, y, r, a) {
+  ctx.globalAlpha = a;
+  const gr = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+  gr.addColorStop(0, '#C9D8F5'); gr.addColorStop(0.35, '#5A73AD'); gr.addColorStop(1, '#1C2847');
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(15,30,70,0.8)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.75)'; ctx.beginPath(); ctx.ellipse(x - r * 0.38, y - r * 0.42, r * 0.22, r * 0.14, -0.6, 0, 7); ctx.fill();
+  ctx.globalAlpha = 1;
+}
+function drawHand(x, y) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-0.35);
+  ctx.fillStyle = '#F7C9A0'; ctx.strokeStyle = '#8A4A20'; ctx.lineWidth = 2.5;
+  rr(-7, -4, 14, 34, 7); ctx.fill(); ctx.stroke();
+  rr(-12, 18, 36, 34, 12); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- input ----------
+function toLocal(e) {
+  const r = cv.getBoundingClientRect();
+  return {x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H};
+}
+function onTap(x, y) {
+  if (state !== 'play') {
+    if (stateT > 14 && hit(BTN.popup, x, y)) { if (state === 'win') loadLevel(levelIdx + 1); else loadLevel(levelIdx); setUrl(); }
+    return;
+  }
+  if (hit(BTN.restart, x, y)) { loadLevel(levelIdx); return; }
+  if (!window.__clean && hit(BTN.prev, x, y)) { loadLevel(levelIdx - 1); setUrl(); return; }
+  if (!window.__clean && hit(BTN.next, x, y)) { loadLevel(levelIdx + 1); setUrl(); return; }
+  if (y < 110) return;
+  shoot(x, y);
+}
+function setUrl() { try { const u = new URL(location.href); u.searchParams.set('level', levelIdx + 1); history.replaceState(null, '', u); } catch (e) {} }
+cv.addEventListener('pointerdown', e => { e.preventDefault(); const p = toLocal(e); onTap(p.x, p.y); });
+
+// ---------- loop ----------
+let acc = 0, last = performance.now();
+function loop(now) {
+  if (!TEST) {
+    acc += Math.min(100, now - last);
+    while (acc >= 1000 / 60) { update(); acc -= 1000 / 60; }
+  }
+  last = now;
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// test API
+window.__game = {
+  tap: (x, y) => onTap(x, y),
+  step: n => { for (let i = 0; i < n; i++) update(); draw(); },
+  info: () => ({level: levelIdx + 1, balls, gold: golds.length, state, bank, peds: peds.map(p => p.count),
+    golds: golds.map(g => ({k: g.kind, x: +g.body.position.x.toFixed(1), y: +g.body.position.y.toFixed(1), p: g.ped.idx, top: +g.body.bounds.min.y.toFixed(1)}))}),
+  load: i => loadLevel(i - 1),
+  levels: LEVELS.length,
+  setBank: v => { bank = bankShow = v; },
+  setBalls: n => { balls = n; },
+  setSpin: v => { PILLAR_SPIN = v; },
+};
+
+resize();
+const lv = parseInt(qs.get('level') || '1', 10);
+loadLevel((isNaN(lv) ? 1 : lv) - 1);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
