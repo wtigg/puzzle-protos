@@ -1,0 +1,633 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#2a1a10">
+<title>Coin Smash v8</title>
+<style>
+  :root { --ink: #16204f; --gold: #ffd23f; --green: #34c759; --blue: #2fb6f0; --red: #ff3b4e; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1a10; overscroll-behavior: none; }
+  body { font-family: "Arial Rounded MT Bold", "Nunito", "Trebuchet MS", system-ui, sans-serif; color: #fff; user-select: none; -webkit-user-select: none; touch-action: none; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; width: 390px; height: 844px; flex: none; transform-origin: center center; overflow: hidden; }
+  canvas { position: absolute; inset: 0; width: 390px; height: 844px; display: block; touch-action: none; }
+  .ui { position: absolute; z-index: 2; }
+  .outline { text-shadow: 0 2px 0 var(--ink), 2px 0 0 var(--ink), -2px 0 0 var(--ink), 0 -2px 0 var(--ink), 2px 2px 0 var(--ink), -2px 2px 0 var(--ink), 2px -2px 0 var(--ink), -2px -2px 0 var(--ink), 0 4px 0 var(--ink); }
+  .rb { pointer-events: auto; width: 58px; height: 58px; border-radius: 50%; border: 4px solid var(--ink); display: flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 6px 0 var(--ink); transition: transform .08s; background: var(--blue); }
+  .rb:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--ink); }
+  .rb svg { width: 30px; height: 30px; }
+  #restart { right: 22px; bottom: 26px; }
+  #dbg { left: 16px; bottom: 34px; display: flex; gap: 8px; }
+  #dbg button { width: 40px; height: 40px; border-radius: 12px; border: 3px solid var(--ink); background: #ffffff33; color: #fff; font-size: 16px; cursor: pointer; }
+  body.clean #dbg { display: none; }
+  .ov { position: absolute; inset: 0; z-index: 5; display: none; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 270px; background: rgba(14, 40, 110, .55); }
+  .ov.show { display: flex; animation: fadein .25s; }
+  @keyframes fadein { from { opacity: 0; } }
+  .ribbon { background: var(--red); border: 4px solid var(--ink); border-radius: 16px; padding: 8px 30px; font-size: 40px; font-weight: 900; transform: rotate(-2deg); box-shadow: 0 7px 0 var(--ink); animation: drop .45s cubic-bezier(.2,1.6,.4,1); }
+  .ribbon.win { background: var(--green); }
+  @keyframes drop { from { transform: translateY(-60px) scale(.6); opacity: 0; } }
+  .stars { font-size: 54px; letter-spacing: 6px; margin-top: 18px; color: #ffd23f; }
+  .stars .off { color: #2a3466; }
+  .sub { font-size: 22px; font-weight: 900; margin: 14px 0 0; text-align: center; line-height: 1.35; }
+  .bigbtn { margin-top: 110px; width: 280px; height: 76px; border-radius: 22px; border: 4px solid var(--ink); background: var(--green); box-shadow: 0 7px 0 var(--ink); color: #fff; font-family: inherit; font-size: 32px; font-weight: 900; cursor: pointer; }
+  .bigbtn:active { transform: translateY(5px); box-shadow: 0 2px 0 var(--ink); }
+  .bigbtn.retry { background: var(--blue); }
+</style>
+</head>
+<body>
+<div id="wrap"><div id="stage">
+  <canvas id="cv"></canvas>
+  <div class="ui rb" id="restart" role="button" aria-label="Restart"><svg viewBox="0 0 36 36"><path d="M28 18 a10 10 0 1 1 -3 -7.1" fill="none" stroke="#16204f" stroke-width="5" stroke-linecap="round"/><path d="M27 3 L27 12 L18 12" fill="none" stroke="#16204f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div class="ui" id="dbg"><button id="prev" aria-label="Previous level">&#9664;</button><button id="skip" aria-label="Next level">&#9654;</button></div>
+  <div class="ov" id="failOv">
+    <div class="ribbon outline"><span id="failTxt">Out of hammers!</span></div>
+    <div class="sub outline" id="failSub">So close!</div>
+    <button class="bigbtn retry outline" id="retryBtn">Try again</button>
+  </div>
+  <div class="ov" id="winOv">
+    <div class="ribbon win outline" id="winTxt">Jar full!</div>
+    <div class="stars outline" id="winStars"></div>
+    <div class="sub outline" id="winSub">Level complete</div>
+    <button class="bigbtn outline" id="nextBtn">Next</button>
+  </div>
+</div></div>
+<script>
+'use strict';
+// Coin Smash v8: tap ANYWHERE on the table, the hammer slams and its shockwave pushes every coin
+// (and rock) inside the ring away from the hammer. Coins slide on the felt, bump each other and fall into
+// the glass jar. One rule: knock the gold into the jar, keep the rocks out.
+const TABLE = { x: 16, y: 168, w: 358, h: 576, r: 30 };
+const INK = '#2a1606';
+const stage = document.getElementById('stage'), cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const QS = new URLSearchParams(location.search);
+if (QS.get('clean') === '1') document.body.classList.add('clean');
+
+// ---------- utils ----------
+function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+const easeIn = t => t * t * t;
+const backOut = t => { const c = 1.9; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+
+// ---------- physics constants ----------
+const CR = 16;          // coin radius (32 px coins, top-down)
+const RR = 19;          // rock radius
+const SW = 24;          // swipe reach: a body is hit when the swipe passes this close to its edge
+const VMIN = 600, VMAX = 600, VK = 1;   // every swipe shoves at the same speed: only the direction matters (no power skill)
+const DEC = 430;        // felt friction (px/s^2): a coin pushed at 500 px/s slides ~290 px
+const HOLE = 50;        // jar mouth radius
+const B = { x0: TABLE.x + 8, x1: TABLE.x + TABLE.w - 8, y0: TABLE.y + 8, y1: TABLE.y + TABLE.h - 8 };
+const VAL = { 1: 1, 2: 5, 3: 25 };
+const DT = 1 / 120;
+
+// ---------- levels ----------
+// d.pile(cx, cy, n, m) hex pile: n = 1 (1 coin), 7 (centre + ring) or 19 (two rings); m = metal 1 copper, 2 silver, 3 gold, 0 mixed
+// d.rock(x, y). jar: [x, y]. gaps: open rail segments {s: 'L'|'R'|'T'|'B', a, b} where coins fall off the table.
+// hammers = budget, need = coins for the fill line (the rest is the Clean Sweep bonus).
+const LEVELS = [
+  { name: 'Smash', hammers: 5, need: 4, jar: [195, 620], tip: 'Swipe through the coins!', hand: [195, 330, 195, 470],
+    build: d => { d.pile(195, 420, 7, 3); } },
+  { name: 'Two piles', hammers: 5, need: 9, jar: [195, 470], tip: 'Swipe toward the jar',
+    build: d => { d.pile(100, 290, 7, 2); d.pile(290, 650, 7, 3); } },
+  { name: 'Push a pile', hammers: 4, need: 10, jar: [195, 280], tip: 'Piles push piles!',
+    build: d => { d.pile(195, 450, 7, 3); d.pile(195, 640, 7, 2); } },
+  { name: 'Rock', hammers: 5, need: 5, jar: [195, 290], tip: 'Keep the rock out of the jar!',
+    build: d => { d.rock(195, 430); d.pile(195, 600, 7, 3); } },
+  { name: 'Guards', hammers: 6, need: 10, jar: [195, 456],
+    build: d => { d.rock(195, 350); d.rock(195, 562); d.pile(90, 300, 7, 3); d.pile(300, 640, 7, 2); } },
+  { name: 'Detour', hammers: 7, need: 14, jar: [195, 280],
+    build: d => { d.rock(195, 440); d.pile(75, 570, 7, 3); d.pile(315, 570, 7, 2); d.pile(195, 650, 7, 1); } },
+  { name: 'Open edge', hammers: 5, need: 9, jar: [290, 456], gaps: [{ s: 'R', a: 250, b: 660 }], tip: 'Coins fall off the open edge!',
+    build: d => { d.pile(110, 456, 7, 3); d.pile(130, 660, 7, 2); } },
+  { name: 'Ledge', hammers: 6, need: 15, jar: [195, 630], gaps: [{ s: 'B', a: 40, b: 350 }],
+    build: d => { d.pile(105, 300, 7, 3); d.pile(285, 300, 7, 3); d.pile(195, 440, 7, 2); } },
+  { name: 'Dump it', hammers: 9, need: 14, jar: [195, 280], gaps: [{ s: 'L', a: 330, b: 560 }, { s: 'R', a: 330, b: 560 }], tip: 'Rocks can go off the edge',
+    build: d => { d.rock(120, 440); d.rock(270, 440); d.pile(92, 610, 7, 3); d.pile(298, 610, 7, 2); d.pile(195, 686, 7, 1); } },
+  { name: 'Jackpot', hammers: 10, need: 32, jar: [195, 456], gaps: [{ s: 'L', a: 390, b: 530 }, { s: 'R', a: 390, b: 530 }],
+    build: d => { d.pile(195, 262, 19, 0); d.rock(115, 456); d.rock(275, 456); d.pile(195, 590, 7, 2); d.pile(195, 688, 7, 3); d.pile(68, 640, 7, 3); d.pile(322, 640, 7, 2); } },
+];
+const SOLS = [[[195, 351, 195, 431]], [[65.5, 230.2, 105.5, 299.5], [324.5, 709.8, 284.5, 640.5]], [[195, 709, 195, 519]], [[160.5, 659.8, 255.5, 495.2], [370.3, 385.6, 301, 345.6]], [[334.5, 699.8, 294.5, 630.5], [55.5, 240.2, 95.5, 309.5]], [[338.6, 634.8, 311.2, 559.7], [51.4, 634.8, 78.8, 559.7], [171.4, 714.8, 236.4, 536.3], [347.9, 419.6, 286.6, 368.2]], [[85.7, 712.9, 137.1, 651.6], [41, 456, 121, 456]], [[308.6, 235.2, 243.6, 413.7], [81.4, 235.2, 108.8, 310.3], [42.1, 759.1, 103.4, 707.7]], [[195, 755, 195, 675], [57.5, 669.8, 122.5, 557.2], [332.5, 669.8, 237.5, 505.2], [195.3, 496.7, 195.3, 416.7]], [[195, 659, 195, 579], [351.5, 699.8, 311.5, 630.5], [38.5, 699.8, 78.5, 630.5], [195, 160, 195, 240], [144, 312.8, 239, 477.4]]];   // stored solution slams per level (tools/find_sols.py)
+
+// ---------- state ----------
+let li = 0, L, bodies, jar, hammers, used, stash, shown, gt, ft = 0, speedK = 1, frozen = false, acc = 0;
+let flyers = [], parts = [], pops = [], waves = [], hammersFx = [], ghosts = [];
+let state = 'play', endT = 0, shake = 0, slow = 0, tipOn = true, handOn = false, tapsBump = 0, pillBump = 0, flash = 0, jarBump = 0, crack = 0;
+let aim = null, hover = null, slamInfo = null, sweepT = -1, inJar = 0, rocksIn = 0, lost = 0, total = 0, need = 0, failWhy = '';
+
+function buildLevel(i) {
+  li = clamp(i, 0, LEVELS.length - 1); L = LEVELS[li];
+  bodies = [];
+  const r = rng(91 + li * 17);
+  // a body is a pile of coins that slides as one (offsets dx, dy), or a rock
+  const add = (x, y, m, coins) => bodies.push({ x, y, vx: 0, vy: 0, m, coins, r: m === 'rock' ? RR : 0, inv: 1, alive: true, sp: r() * 6, hitT: 0 });
+  const d = {
+    pile(cx, cy, n, m) {
+      const S = CR * 2 + 1, pts = [[0, 0]];
+      if (n >= 7) for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3 + Math.PI / 6; pts.push([Math.cos(a) * S, Math.sin(a) * S]); }
+      if (n >= 19) for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3 + Math.PI / 6, b = a + Math.PI / 6; pts.push([Math.cos(a) * S * 2, Math.sin(a) * S * 2], [Math.cos(b) * S * 1.732, Math.sin(b) * S * 1.732]); }
+      add(cx, cy, 'pile', pts.map((p, k) => ({ dx: p[0], dy: p[1], m: m || [3, 2, 1][k % 3] })));
+    },
+    rock(x, y) { add(x, y, 'rock', []); },
+  };
+  L.build(d);
+  jar = { x: L.jar[0], y: L.jar[1] };
+  hammers = L.hammers; used = 0; stash = 0; shown = 0; gt = 0; acc = 0;
+  bodies.forEach(pileR);
+  total = bodies.reduce((a, b) => a + b.coins.length, 0); need = L.need; inJar = 0; rocksIn = 0; lost = 0; failWhy = '';
+  flyers = []; parts = []; pops = []; waves = []; hammersFx = []; ghosts = []; slamInfo = null; aim = null; sweepT = -1;
+  state = 'play'; endT = 0; shake = 0; slow = 0; flash = 0; jarBump = 0; crack = 0; tipOn = !!L.tip; handOn = !!L.hand;
+  document.getElementById('winOv').classList.remove('show');
+  document.getElementById('failOv').classList.remove('show');
+  try { const u = new URL(location.href); u.searchParams.set('level', li + 1); history.replaceState(null, '', u); } catch (e) {}
+}
+const gaps = () => L.gaps || [];
+const inGap = (s, v) => gaps().some(g => g.s === s && v >= g.a && v <= g.b);
+const coinsLeft = () => bodies.reduce((a, b) => a + (b.alive ? b.coins.length : 0), 0);
+function pileR(b) { if (b.m === 'rock') return; b.r = b.coins.length ? Math.max(...b.coins.map(c => Math.hypot(c.dx, c.dy))) + CR : 0; if (!b.coins.length) b.alive = false; }
+// settled = nothing moves and no pile is still draining over the jar mouth
+const onRim = b => b.m !== 'rock' && b.coins.some(c => Math.hypot(b.x + c.dx - jar.x, b.y + c.dy - jar.y) < HOLE + 10);
+const settled = () => bodies.every(b => !b.alive || (b.vx === 0 && b.vy === 0 && !onRim(b)));
+
+// ---------- physics (own, deterministic, fixed step) ----------
+function physStep(headless) {
+  const A = bodies.filter(b => b.alive);
+  for (const b of A) {
+    b.x += b.vx * DT; b.y += b.vy * DT;
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp > 0) { const ns = Math.max(0, sp - (b.m === 'rock' ? DEC * 1.6 : DEC) * DT) * (1 - 0.5 * DT); if (ns < 6) { b.vx = 0; b.vy = 0; } else { b.vx *= ns / sp; b.vy *= ns / sp; } }
+  }
+  for (let i = 0; i < A.length; i++) for (let j = i + 1; j < A.length; j++) {
+    const a = A[i], c = A[j]; if (!a.alive || !c.alive) continue;
+    const dx = c.x - a.x, dy = c.y - a.y, rr = a.r + c.r - 4; if (Math.abs(dx) > rr || Math.abs(dy) > rr) continue;
+    const dd = Math.hypot(dx, dy); if (dd >= rr || dd < 1e-6) continue;
+    const nx = dx / dd, ny = dy / dd, ov = rr - dd;
+    // a rock is a heavy junk block: piles bounce off it, only a swipe (or another rock) moves it
+    const ai = a.m === 'rock' && c.m !== 'rock' ? 0 : a.inv, ci = c.m === 'rock' && a.m !== 'rock' ? 0 : c.inv, w = ai + ci;
+    a.x -= nx * ov * ai / w; a.y -= ny * ov * ai / w; c.x += nx * ov * ci / w; c.y += ny * ov * ci / w;
+    const vn = (c.vx - a.vx) * nx + (c.vy - a.vy) * ny;
+    // piles pass their speed on like billiard balls (a moving pile stops, the pile it hits slides on); rocks are dead
+    if (vn < 0) { const e = a.m === 'rock' || c.m === 'rock' ? 0.2 : 0.95, j2 = -(1 + e) * vn / w; a.vx -= j2 * nx * ai; a.vy -= j2 * ny * ai; c.vx += j2 * nx * ci; c.vy += j2 * ny * ci; if (!headless && Math.abs(vn) > 120) { a.hitT = c.hitT = 0.2; shake = Math.max(shake, 0.08); } }
+  }
+  for (const b of A) {
+    if (!b.alive) continue;
+    // coins over the jar mouth drop in; coins past an open edge drop off the table
+    if (b.m !== 'rock') {
+      let ch = false;
+      for (let k = b.coins.length - 1; k >= 0; k--) {
+        const c = b.coins[k], x = b.x + c.dx, y = b.y + c.dy;
+        if (Math.hypot(x - jar.x, y - jar.y) < HOLE - 4) { b.coins.splice(k, 1); inJar++; ch = true; if (!headless) jarFx({ x, y, m: c.m }); continue; }
+        const sd = x < B.x0 ? 'L' : x > B.x1 ? 'R' : y < B.y0 ? 'T' : y > B.y1 ? 'B' : null;
+        if (sd && inGap(sd, sd === 'L' || sd === 'R' ? y : x)) { b.coins.splice(k, 1); lost++; ch = true; if (!headless) edgeFx({ x, y, m: c.m, vx: b.vx, vy: b.vy }); }
+      }
+      if (ch) { pileR(b); if (!b.alive) continue; }
+    } else if (Math.hypot(b.x - jar.x, b.y - jar.y) < HOLE - 8) { b.alive = false; rocksIn++; if (!headless) jarFx({ x: b.x, y: b.y, m: 'rock' }); continue; }
+    // rails bounce, except along an open edge
+    const walls = [['L', b.x - b.r < B.x0, b.y], ['R', b.x + b.r > B.x1, b.y], ['T', b.y - b.r < B.y0, b.x], ['B', b.y + b.r > B.y1, b.x]];
+    for (const [sd, hit, v] of walls) {
+      if (!hit || inGap(sd, v)) continue;
+      if (sd === 'L') { b.x = B.x0 + b.r; if (b.vx < 0) b.vx = -b.vx * 0.3; }
+      if (sd === 'R') { b.x = B.x1 - b.r; if (b.vx > 0) b.vx = -b.vx * 0.3; }
+      if (sd === 'T') { b.y = B.y0 + b.r; if (b.vy < 0) b.vy = -b.vy * 0.3; }
+      if (sd === 'B') { b.y = B.y1 - b.r; if (b.vy > 0) b.vy = -b.vy * 0.3; }
+    }
+    if (b.m === 'rock') continue;
+    // a slow pile with coins on the rim drains into the jar
+    const sp = Math.hypot(b.vx, b.vy);
+    if (sp < 260 && b.coins.some(c => Math.hypot(b.x + c.dx - jar.x, b.y + c.dy - jar.y) < HOLE + 10)) {
+      const dx = jar.x - b.x, dy = jar.y - b.y, d = Math.hypot(dx, dy) || 1; if (d > 3) { b.vx += dx / d * 900 * DT; b.vy += dy / d * 900 * DT; }
+      // a big pile sitting on the mouth caves in: its outer coins slide toward the middle and pour in
+      if (d < HOLE) { b.coins.forEach(c => { c.dx *= 1 - 2.2 * DT; c.dy *= 1 - 2.2 * DT; }); pileR(b); }
+    }
+    // a pile that left the table through an open edge with nothing left is gone (handled by pileR)
+  }
+}
+// what one swipe does (pure): every pile (or rock) the swipe passes over slides in the swipe direction.
+// Rocks are heavy: slower, shorter.
+function segDist(px, py, x0, y0, x1, y1) { const dx = x1 - x0, dy = y1 - y0, l2 = dx * dx + dy * dy || 1; const t = clamp(((px - x0) * dx + (py - y0) * dy) / l2, 0, 1); return Math.hypot(px - x0 - dx * t, py - y0 - dy * t); }
+function pushes(x0, y0, x1, y1) {
+  const len = Math.hypot(x1 - x0, y1 - y0); if (len < 24) return [];
+  const ux = (x1 - x0) / len, uy = (y1 - y0) / len, v = clamp(len * VK, VMIN, VMAX);
+  return bodies.filter(b => b.alive && (b.m === 'rock' ? segDist(b.x, b.y, x0, y0, x1, y1) <= b.r + SW : b.coins.some(c => segDist(b.x + c.dx, b.y + c.dy, x0, y0, x1, y1) <= CR + SW)))
+    .map((b, g) => { const k = b.m === 'rock' ? 0.7 : 1; return { b, g, vx: ux * v * k, vy: uy * v * k, cx: b.x, cy: b.y }; });
+}
+function applySlam(x0, y0, x1, y1) { const P = pushes(x0, y0, x1, y1); P.forEach(p => { p.b.vx += p.vx; p.b.vy += p.vy; p.b.hitT = 0.25; }); return P.length; }
+// predicted straight path of each clump (for the preview): ends at the jar (green), a rail, an open edge, or where it stops
+function paths(P) {
+  const seen = new Map(); P.forEach(p => { if (!seen.has(p.g)) seen.set(p.g, { cx: p.cx, cy: p.cy, vx: p.vx, vy: p.vy, rock: false, coin: false }); const s = seen.get(p.g); if (p.b.m === 'rock') s.rock = true; else s.coin = true; s.r = p.b.r; });
+  return [...seen.values()].map(s => { const v = Math.hypot(s.vx, s.vy), ux = s.vx / v, uy = s.vy / v, D = v * v / (2 * DEC * (s.rock && !s.coin ? 1.6 : 1));
+    let end = 'stop', L2 = D;
+    for (let t = 0; t <= D; t += 4) { const x = s.cx + ux * t, y = s.cy + uy * t;
+      if (Math.hypot(x - jar.x, y - jar.y) < HOLE - (s.rock ? 8 : 0)) { end = 'jar'; L2 = t; break; }
+      if (x - s.r < B.x0 || x + s.r > B.x1 || y - s.r < B.y0 || y + s.r > B.y1) { const sd = x < B.x0 ? 'L' : x > B.x1 ? 'R' : y < B.y0 ? 'T' : 'B'; end = inGap(sd, sd === 'L' || sd === 'R' ? y : x) ? 'edge' : 'rail'; L2 = t; break; } }
+    const rock = null;
+    return Object.assign(s, { ux, uy, L: L2, end, danger: rock ? rock.b : null }); });
+}
+// ---------- slam (player) ----------
+function doSlam(x0, y0, x1, y1) {
+  if (state !== 'play' || hammers <= 0) return false;
+  const n = pushes(x0, y0, x1, y1).length;
+  if (!n) { if (Math.hypot(x1 - x0, y1 - y0) >= 24) addPop('Miss!', x1, y1 - 30, 24, '#ffe14d'); else addPop('Swipe!', x1, y1 - 30, 24, '#ffe14d'); return true; }   // a miss costs nothing
+  applySlam(x0, y0, x1, y1);
+  hammers--; used++; tapsBump = 1; tipOn = false; handOn = false;
+  const L2 = Math.hypot(x1 - x0, y1 - y0);
+  hammersFx.push({ x0, y0, x1, y1, t: 0 });
+  // the whack lands where the swipe first meets a coin
+  const P = pushes(x0, y0, x1, y1); let hx = x1, hy = y1, best = 1e9; P.forEach(p => { const t = ((p.b.x - x0) * (x1 - x0) + (p.b.y - y0) * (y1 - y0)) / L2; if (t < best && segDist(p.b.x, p.b.y, x0, y0, x1, y1) <= p.b.r + SW) { best = t; hx = x0 + (x1 - x0) / L2 * Math.max(0, t - CR); hy = y0 + (y1 - y0) / L2 * Math.max(0, t - CR); } });
+  waves.push({ x: hx, y: hy, t: 0, r: 70, life: 0.3, c: 'rgba(255,255,255,.95)' });
+  burst(hx, hy, 12, ['#ffffff', '#fff3c4', '#cfe3ff'], 220, 0, 0.3, 3);
+  slamInfo = { n: 0, val: 0 };
+  shake = Math.max(shake, 0.18); flash = 0.1;
+  return true;
+}
+function jarFx(b) {
+  ghosts.push({ x: b.x, y: b.y, m: b.m, t: 0, kind: 'jar', sp: b.sp });
+  jarBump = 1;
+  if (b.m === 'rock') { crack = 1; shake = 0.5; flash = 0.25; burst(jar.x, jar.y, 24, ['#cfe9ff', '#ffffff', '#8a8f99'], 260, 300, 0.6, 4); return; }
+  const v = VAL[b.m]; if (slamInfo) { slamInfo.n++; slamInfo.val += v; }
+  const n = b.m === 3 ? 4 : b.m === 2 ? 3 : 2;
+  for (let k = 0; k < n && flyers.length < 320; k++) flyers.push({ x: jar.x, y: jar.y, vx: (Math.random() - .5) * 320, vy: -380 - Math.random() * 360, t: -0.12 - k * 0.04, m: b.m, v: k === 0 ? v : 0, sp: Math.random() * 6, big: k === 0, fl: 0.45 + Math.random() * 0.2 });
+  burst(jar.x, jar.y, b.m === 3 ? 7 : 4, b.m === 3 ? ['#fff3a0', '#ffd23f', '#ffffff'] : ['#ffffff', '#cfe3ff', '#ffc79a'], 200, 260, 0.4, 3);
+  // the slam that lands the last coins needed plays in slow motion
+  if (inJar + coinsLeft() >= need && inJar >= need - 3 && sweepT < 0) slow = 1;
+}
+function edgeFx(b, s) { ghosts.push({ x: b.x, y: b.y, m: b.m, t: 0, kind: 'edge', vx: b.vx, vy: b.vy, sp: b.sp }); if (b.m !== 'rock') addPop('Lost!', clamp(b.x, 60, 330), clamp(b.y, 220, 720), 20, '#ff8a7a', { life: 0.8 }); }
+function finishSlam() {
+  if (!slamInfo) return; const t = slamInfo; slamInfo = null;
+  if (t.val > 0) addPop('+$' + t.val, clamp(jar.x, 80, 310), jar.y < 360 ? jar.y + 72 : jar.y - 72, 28 + Math.min(10, t.val / 30), '#ffffff', { life: 1.0 });
+  if (t.n >= 5) addPop((t.n >= 10 ? 'MEGA ' : '') + 'COMBO x' + t.n + '!', 195, clamp(jar.y + (jar.y > 456 ? -130 : 120), 250, 700), 30 + Math.min(10, t.n), t.n >= 10 ? '#ff5fa8' : '#ffd23f', { rot: -0.1, life: 1.3, rise: 20 });
+}
+
+// ---------- input ----------
+function toStage(e) { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; }
+cv.addEventListener('pointerdown', e => { const p = toStage(e); aim = [p[0], p[1], p[0], p[1]]; try { cv.setPointerCapture(e.pointerId); } catch (_) {} });
+cv.addEventListener('pointermove', e => { if (!aim) return; const p = toStage(e); aim[2] = p[0]; aim[3] = p[1]; });
+cv.addEventListener('pointerup', e => { if (!aim) return; const p = toStage(e); const a = aim; aim = null; doSlam(a[0], a[1], p[0], p[1]); });
+cv.addEventListener('pointercancel', () => { aim = null; });
+document.getElementById('restart').addEventListener('click', () => buildLevel(li));
+document.getElementById('retryBtn').addEventListener('click', () => buildLevel(li));
+document.getElementById('nextBtn').addEventListener('click', () => buildLevel(li + 1 >= LEVELS.length ? 0 : li + 1));
+document.getElementById('prev').addEventListener('click', () => buildLevel(li - 1 < 0 ? LEVELS.length - 1 : li - 1));
+document.getElementById('skip').addEventListener('click', () => buildLevel(li + 1 >= LEVELS.length ? 0 : li + 1));
+
+// ---------- fx ----------
+function addPop(s, x, y, size, color, opt) { pops.push(Object.assign({ s, x, y, size, color, t: 0, life: 1.1, rot: 0, rise: 40 }, opt || {})); }
+function burst(x, y, n, colors, sp, grav, life, sz) { for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, v = sp * (0.4 + Math.random() * 0.8); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - sp * 0.2, g: grav, life: life * (0.6 + Math.random() * 0.6), t: 0, c: colors[i % colors.length], r: sz * (0.6 + Math.random() * 0.7) }); } }
+const PILL = { x: 195, y: 80 };
+const TILE = { x: 12, y: 16, w: 78, h: 70 };
+
+// ---------- update ----------
+function update(dt) {
+  ft += dt; gt += dt;
+  shake = Math.max(0, shake - dt); tapsBump = Math.max(0, tapsBump - dt * 3); pillBump = Math.max(0, pillBump - dt * 4); flash = Math.max(0, flash - dt); jarBump = Math.max(0, jarBump - dt * 4);
+  if (state === 'play' || state === 'won') { acc += dt; while (acc >= DT) { acc -= DT; physStep(false); } }
+  bodies.forEach(b => { b.hitT = Math.max(0, b.hitT - dt); });
+  for (let i = ghosts.length - 1; i >= 0; i--) { const g = ghosts[i]; g.t += dt; if (g.kind === 'edge') { g.x += g.vx * dt * 0.6; g.y += g.vy * dt * 0.6; } if (g.t > 0.35) ghosts.splice(i, 1); }
+  for (let i = flyers.length - 1; i >= 0; i--) {
+    const f = flyers[i]; f.t += dt; if (f.t < 0) continue;
+    if (f.t < f.fl) { f.x += f.vx * dt; f.y += f.vy * dt; f.vx *= Math.pow(0.3, dt); f.vy += 1400 * dt; f.x0 = f.x; f.y0 = f.y; }
+    else { const u = clamp((f.t - f.fl) / 0.45, 0, 1), e = easeIn(u); f.x = lerp(f.x0, PILL.x - 66, e) + Math.sin(u * 3.1) * (f.x0 < 195 ? -34 : 34); f.y = lerp(f.y0, PILL.y, e); if (u >= 1) { flyers.splice(i, 1); stash += f.v; pillBump = 1; } }
+  }
+  shown = shown < stash ? Math.min(stash, shown + Math.max(1, (stash - shown) * dt * 10)) : stash;
+  for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.t += dt; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.t > p.life) parts.splice(i, 1); }
+  for (let i = pops.length - 1; i >= 0; i--) { pops[i].t += dt; if (pops[i].t > pops[i].life + (pops[i].delay || 0)) pops.splice(i, 1); }
+  for (let i = waves.length - 1; i >= 0; i--) { waves[i].t += dt; if (waves[i].t > waves[i].life) waves.splice(i, 1); }
+  for (let i = hammersFx.length - 1; i >= 0; i--) { hammersFx[i].t += dt; if (hammersFx[i].t > 0.45) hammersFx.splice(i, 1); }
+  if (sweepT >= 0) sweepT += dt;
+  if (state === 'play') {
+    if (rocksIn) { endT += dt; if (endT > 0.7) fail('rock'); return; }
+    const still = settled() && !ghosts.length;
+    if (still) finishSlam();
+    const left = coinsLeft();
+    if (inJar === total && sweepT < 0) sweepT = 0;
+    if (still && !flyers.length) {
+      if (inJar >= need && (left === 0 || hammers === 0)) { endT += dt; if (endT > 0.3) win(); }
+      else if (inJar + left < need) { endT += dt; if (endT > 0.4) fail('lost'); }
+      else if (hammers <= 0) { endT += dt; if (endT > 0.4) fail('hammers'); }
+      else endT = 0;
+    } else endT = 0;
+  }
+}
+function stars() { return inJar === total ? 3 : inJar >= (need + total) / 2 ? 2 : 1; }
+function win() {
+  state = 'won'; slow = 0;
+  for (let i = 0; i < 170; i++) parts.push({ x: Math.random() * W, y: -10 - Math.random() * 160, vx: (Math.random() - .5) * 80, vy: 120 + Math.random() * 220, g: 170, life: 2.8, t: 0, c: '#ffd23f', r: 6 + Math.random() * 4, coin: true, m: [3, 3, 2, 1][i % 4], sp: Math.random() * 6 });
+  const st = stars();
+  document.getElementById('winTxt').textContent = st === 3 ? 'Clean Sweep!' : 'Jar full!';
+  document.getElementById('winStars').innerHTML = [0, 1, 2].map(k => '<span class="' + (k < st ? '' : 'off') + '">&#9733;</span>').join('');
+  document.getElementById('winSub').innerHTML = 'Level ' + (li + 1) + ' complete<br>$' + stash.toLocaleString('en-US') + ' in the stash' + (st < 3 ? '<br>' + (total - inJar) + ' coin' + (total - inJar > 1 ? 's' : '') + ' missed' : '');
+  setTimeout(() => { if (state === 'won') document.getElementById('winOv').classList.add('show'); }, 1100);
+}
+function fail(why) {
+  state = 'fail'; failWhy = why;
+  document.getElementById('failTxt').textContent = why === 'rock' ? 'Rock in the jar!' : why === 'lost' ? 'Too many lost!' : 'Out of hammers!';
+  const miss = need - inJar;
+  document.getElementById('failSub').textContent = why === 'rock' ? 'The jar cracked' : miss <= 2 ? 'So close! ' + miss + ' more coin' + (miss > 1 ? 's' : '') : miss + ' coins short of the line';
+  document.getElementById('failOv').classList.add('show');
+}
+
+// ---------- render ----------
+const W = 390, H = 844;
+let K = 1;
+function fit() {
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  stage.style.transform = 'scale(' + s + ')';
+  K = Math.min(window.devicePixelRatio || 1, 3) * s;
+  cv.width = Math.round(W * K); cv.height = Math.round(H * K);
+  bgCache = null; sprites = null;
+}
+addEventListener('resize', fit);
+let bgCache = null, bgLevel = -1, sprites = null;
+function buildBg() {
+  const b = document.createElement('canvas'); b.width = cv.width; b.height = cv.height;
+  const c = b.getContext('2d'); c.setTransform(K, 0, 0, K, 0, 0);
+  let g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#6b3d1f'); g.addColorStop(1, '#4a2812'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+  c.strokeStyle = 'rgba(0,0,0,.18)'; c.lineWidth = 2; for (let y = 0; y < H; y += 46) { c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); }
+  const r = rng(5); c.strokeStyle = 'rgba(255,220,170,.06)'; for (let i = 0; i < 60; i++) { const y = r() * H, x = r() * W; c.beginPath(); c.moveTo(x, y); c.lineTo(x + 40 + r() * 60, y + (r() - .5) * 4); c.stroke(); }
+  c.save(); c.shadowColor = 'rgba(0,0,0,.45)'; c.shadowOffsetY = 8; c.shadowBlur = 0;
+  c.fillStyle = '#a5622c'; c.beginPath(); c.roundRect(TABLE.x - 10, TABLE.y - 10, TABLE.w + 20, TABLE.h + 20, TABLE.r + 10); c.fill(); c.restore();
+  c.strokeStyle = INK; c.lineWidth = 3; c.beginPath(); c.roundRect(TABLE.x - 10, TABLE.y - 10, TABLE.w + 20, TABLE.h + 20, TABLE.r + 10); c.stroke();
+  c.strokeStyle = '#d58a46'; c.lineWidth = 2; c.beginPath(); c.roundRect(TABLE.x - 6, TABLE.y - 6, TABLE.w + 12, TABLE.h + 12, TABLE.r + 6); c.stroke();
+  // open edges: the wooden rail is cut away, a dark drop with hazard stripes
+  gaps().forEach(gp => {
+    const vert = gp.s === 'L' || gp.s === 'R';
+    const x = gp.s === 'L' ? TABLE.x - 12 : gp.s === 'R' ? TABLE.x + TABLE.w - 2 : gp.a, y = gp.s === 'T' ? TABLE.y - 12 : gp.s === 'B' ? TABLE.y + TABLE.h - 2 : gp.a;
+    const w = vert ? 14 : gp.b - gp.a, h = vert ? gp.b - gp.a : 14;
+    c.fillStyle = '#120804'; c.fillRect(x, y, w, h);
+    c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); c.fillStyle = '#ff4a3a';
+    for (let k = -40; k < Math.max(w, h) + 40; k += 22) { c.beginPath(); if (vert) { c.moveTo(x, y + k); c.lineTo(x + w, y + k - 10); c.lineTo(x + w, y + k - 2); c.lineTo(x, y + k + 8); } else { c.moveTo(x + k, y); c.lineTo(x + k + 10, y + h); c.lineTo(x + k + 18, y + h); c.lineTo(x + k + 8, y); } c.fill(); }
+    c.restore();
+  });
+  c.save(); c.beginPath(); c.roundRect(TABLE.x, TABLE.y, TABLE.w, TABLE.h, TABLE.r); c.clip();
+  g = c.createRadialGradient(195, 456, 60, 195, 456, 420); g.addColorStop(0, '#2fa35a'); g.addColorStop(1, '#16703a'); c.fillStyle = g; c.fillRect(TABLE.x, TABLE.y, TABLE.w, TABLE.h);
+  c.globalAlpha = 0.07; for (let i = 0; i < 1600; i++) { c.fillStyle = r() < .5 ? '#000' : '#fff'; c.fillRect(TABLE.x + r() * TABLE.w, TABLE.y + r() * TABLE.h, 1.2, 1.2); }
+  c.globalAlpha = 1; c.lineWidth = 14; c.strokeStyle = 'rgba(0,40,10,.25)'; c.beginPath(); c.roundRect(TABLE.x, TABLE.y, TABLE.w, TABLE.h, TABLE.r); c.stroke();
+  // open edge on the felt: dark lip
+  gaps().forEach(gp => { c.fillStyle = 'rgba(0,0,0,.45)'; if (gp.s === 'L') c.fillRect(TABLE.x, gp.a, 8, gp.b - gp.a); if (gp.s === 'R') c.fillRect(TABLE.x + TABLE.w - 8, gp.a, 8, gp.b - gp.a); if (gp.s === 'B') c.fillRect(gp.a, TABLE.y + TABLE.h - 8, gp.b - gp.a, 8); if (gp.s === 'T') c.fillRect(gp.a, TABLE.y, gp.b - gp.a, 8); });
+  c.restore();
+  bgCache = b; bgLevel = li;
+}
+// metal palettes: face, light, dark edge, emboss
+const PAL = { 1: ['#e67d3e', '#ffbf8c', '#8a3c12', '#b55a24'], 2: ['#dfe6f0', '#ffffff', '#7d889e', '#a9b4c6'], 3: ['#ffcc2e', '#fff3a6', '#a86c06', '#e0a114'] };
+function coinFace(c, m, r) {
+  if (m === 'rock') {
+    c.fillStyle = '#3d3f47'; c.beginPath(); for (let k = 0; k < 9; k++) { const a = k / 9 * 6.283, q = r * (0.9 + 0.12 * Math.sin(k * 2.7)); c.lineTo(Math.cos(a) * q, Math.sin(a) * q + 4); } c.closePath(); c.fill();
+    c.fillStyle = '#8a8f99'; c.strokeStyle = '#16204f'; c.lineWidth = 2.4; c.beginPath(); for (let k = 0; k < 9; k++) { const a = k / 9 * 6.283, q = r * (0.9 + 0.12 * Math.sin(k * 2.7)); c.lineTo(Math.cos(a) * q, Math.sin(a) * q); } c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = '#b4b9c2'; c.beginPath(); c.ellipse(-r * 0.3, -r * 0.35, r * 0.35, r * 0.18, -0.5, 0, 6.283); c.fill();
+    c.strokeStyle = '#5c616b'; c.lineWidth = 1.6; c.beginPath(); c.moveTo(r * 0.1, r * 0.1); c.lineTo(r * 0.45, r * 0.3); c.moveTo(-r * 0.3, r * 0.3); c.lineTo(-r * 0.05, r * 0.45); c.stroke();
+    return;
+  }
+  const P = PAL[m];
+  c.fillStyle = P[2]; c.beginPath(); c.arc(0, 4, r, 0, 6.283); c.fill();
+  c.strokeStyle = 'rgba(30,15,0,.6)'; c.lineWidth = 1.6; c.stroke();
+  c.fillStyle = P[0]; c.beginPath(); c.arc(0, 0, r, 0, 6.283); c.fill(); c.stroke();
+  c.strokeStyle = P[3]; c.lineWidth = 2.2; c.beginPath(); c.arc(0, 0, r * 0.7, 0, 6.283); c.stroke();
+  c.fillStyle = P[3];
+  if (m === 3) { c.beginPath(); for (let k = 0; k < 10; k++) { const a = -Math.PI / 2 + k * Math.PI / 5, rr2 = k % 2 ? r * 0.2 : r * 0.45; c.lineTo(Math.cos(a) * rr2, Math.sin(a) * rr2); } c.closePath(); c.fill(); }
+  else if (m === 2) { c.beginPath(); c.moveTo(0, -r * 0.4); c.lineTo(r * 0.36, 0); c.lineTo(0, r * 0.4); c.lineTo(-r * 0.36, 0); c.closePath(); c.fill(); }
+  else { c.beginPath(); c.arc(0, 0, r * 0.26, 0, 6.283); c.fill(); }
+  c.fillStyle = P[1]; c.globalAlpha = 0.9; c.beginPath(); c.ellipse(-r * 0.32, -r * 0.38, r * 0.3, r * 0.15, -0.6, 0, 6.283); c.fill(); c.globalAlpha = 1;
+}
+function coinSprite(m, r) {
+  const s = Math.ceil((r * 2 + 12) * K), b = document.createElement('canvas'); b.width = b.height = s;
+  const c = b.getContext('2d'); c.setTransform(K, 0, 0, K, 0, 0); c.translate(r + 6, r + 6); coinFace(c, m, r);
+  return b;
+}
+function buildSprites() { sprites = {}; [1, 2, 3].forEach(m => { sprites[m] = coinSprite(m, CR); sprites['s' + m] = coinSprite(m, 10); }); sprites.rock = coinSprite('rock', RR); }
+function sprite(m, x, y, r, rs) { const sp = sprites[m]; const so = (rs + 6) * r / rs; ctx.drawImage(sp, x - so, y - so, so * 2, so * 2); }
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function txt(s, x, y, size, fill, opt) {
+  opt = opt || {};
+  ctx.font = '900 ' + size + 'px "Arial Rounded MT Bold","Nunito","Trebuchet MS",sans-serif';
+  if (opt.maxW && ctx.measureText(s).width > opt.maxW) { size = Math.floor(size * opt.maxW / ctx.measureText(s).width); ctx.font = '900 ' + size + 'px "Arial Rounded MT Bold","Nunito","Trebuchet MS",sans-serif'; }
+  ctx.textAlign = opt.align || 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(3, size * 0.22); ctx.strokeStyle = '#16204f';
+  ctx.strokeText(s, x, y + size * 0.08); ctx.strokeText(s, x, y); ctx.fillStyle = fill; ctx.fillText(s, x, y);
+}
+function spinCoin(x, y, r, spin, m) { const sx = Math.abs(Math.cos(spin || 0)) * 0.8 + 0.2; const sp = sprites[r > 12 ? m : 's' + m] || sprites[1]; const rs = r > 12 ? CR : 10; const so = (rs + 6) * r / rs; ctx.save(); ctx.translate(x, y); ctx.scale(sx, 1); ctx.drawImage(sp, -so, -so, so * 2, so * 2); ctx.restore(); }
+function hammerIcon(x, y, s, rot) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(rot || 0); ctx.scale(s, s);
+  ctx.fillStyle = '#8a5a2b'; ctx.strokeStyle = '#16204f'; ctx.lineWidth = 2.2; rr(-3, -2, 6, 26, 3); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#9aa3b5'; rr(-13, -12, 26, 13, 4); ctx.fill(); ctx.stroke(); ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillRect(-10, -10, 20, 3);
+  ctx.restore();
+}
+function drawHand(x, y) {
+  ctx.save(); ctx.translate(x + 6, y + 8); ctx.rotate(-0.35); ctx.scale(1.2, 1.2);
+  ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(6, 30, 14, 9, 0, 0, 6.283); ctx.fill();
+  ctx.fillStyle = '#ffd2a8'; ctx.strokeStyle = '#16204f'; ctx.lineWidth = 2.6; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(-5, 0); ctx.arc(0, 0, 5.5, Math.PI, 0); ctx.lineTo(5.5, 16); ctx.quadraticCurveTo(13, 11, 15, 18); ctx.quadraticCurveTo(21, 15, 22, 22); ctx.lineTo(21, 34); ctx.quadraticCurveTo(14, 44, 2, 42); ctx.quadraticCurveTo(-8, 38, -12, 28); ctx.lineTo(-16, 18); ctx.quadraticCurveTo(-14, 13, -8, 18); ctx.lineTo(-5.5, 20); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function drawRing(x, y, strong) {
+  ctx.save();
+  ctx.fillStyle = strong ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.09)'; ctx.beginPath(); ctx.arc(x, y, SR, 0, 6.283); ctx.fill();
+  ctx.setLineDash([10, 7]); ctx.lineDashOffset = -ft * 20; ctx.strokeStyle = strong ? '#ffffff' : 'rgba(255,255,255,.7)'; ctx.lineWidth = strong ? 4 : 3; ctx.stroke();
+  ctx.restore();
+}
+function arrow(x, y, dx, dy, len, col) {
+  const a = Math.atan2(dy, dx); ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+  ctx.strokeStyle = '#16204f'; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(4, 0); ctx.lineTo(len, 0); ctx.stroke();
+  ctx.strokeStyle = col; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(4, 0); ctx.lineTo(len, 0); ctx.stroke();
+  ctx.fillStyle = col; ctx.strokeStyle = '#16204f'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(len + 9, 0); ctx.lineTo(len - 3, -7); ctx.lineTo(len - 3, 7); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+function drawJar() {
+  const s = 1 + jarBump * 0.08, x = jar.x, y = jar.y;
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  // felt dips into the hole, then the glass rim, then the coins already inside
+  let g = ctx.createRadialGradient(0, 0, HOLE * 0.4, 0, 0, HOLE + 16); g.addColorStop(0, 'rgba(0,30,10,.0)'); g.addColorStop(0.7, 'rgba(0,30,10,.25)'); g.addColorStop(1, 'rgba(0,30,10,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, HOLE + 16, 0, 6.283); ctx.fill();
+  ctx.fillStyle = '#0d2a1a'; ctx.beginPath(); ctx.arc(0, 0, HOLE, 0, 6.283); ctx.fill();
+  // coin heap inside, rises with the fill
+  const fr = total ? inJar / total : 0;
+  if (fr > 0) { ctx.save(); ctx.beginPath(); ctx.arc(0, 0, HOLE - 3, 0, 6.283); ctx.clip();
+    g = ctx.createRadialGradient(-6, -6, 2, 0, 0, HOLE); g.addColorStop(0, '#fff3a6'); g.addColorStop(1, '#c88a10'); ctx.fillStyle = g; ctx.globalAlpha = 0.25 + 0.75 * fr; ctx.beginPath(); ctx.arc(0, 0, HOLE * (0.45 + 0.55 * fr), 0, 6.283); ctx.fill(); ctx.globalAlpha = 1;
+    const n = Math.min(14, Math.ceil(fr * 14)); const r = rng(7); for (let k = 0; k < n; k++) { const a = r() * 6.283, d = r() * HOLE * 0.65 * (0.4 + 0.6 * fr); spinCoin(Math.cos(a) * d, Math.sin(a) * d, 9, r() * 3, [3, 2, 3, 1][k % 4]); }
+    ctx.restore(); }
+  if (rocksIn) { sprite('rock', 0, 0, RR, RR); }
+  // glass rim
+  ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(200,240,255,.55)'; ctx.beginPath(); ctx.arc(0, 0, HOLE + 3, 0, 6.283); ctx.stroke();
+  ctx.lineWidth = 3; ctx.strokeStyle = '#16204f'; ctx.beginPath(); ctx.arc(0, 0, HOLE + 8, 0, 6.283); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 0, HOLE - 1, 0, 6.283); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, HOLE + 3, -2.6, -1.6); ctx.stroke();
+  if (crack) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(-HOLE - 6, -4); ctx.lineTo(-18, 2); ctx.lineTo(-8, -10); ctx.lineTo(4, 6); ctx.moveTo(10, -HOLE - 6); ctx.lineTo(6, -16); ctx.lineTo(18, -6); ctx.stroke(); }
+  ctx.restore();
+}
+function drawSwipe(a, P) {
+  // the swipe itself
+  ctx.save(); ctx.lineCap = 'round'; ctx.strokeStyle = 'rgba(255,255,255,.22)'; ctx.lineWidth = (CR + SW) * 2 - 8; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(a[2], a[3]); ctx.stroke();
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 4; ctx.setLineDash([10, 8]); ctx.lineDashOffset = -ft * 30; ctx.stroke(); ctx.restore();
+  // where each clump will slide: yellow dotted line, green end in the jar, red for a rock, red X off an open edge
+  paths(P).forEach(p => {
+    const ex = p.cx + p.ux * p.L, ey = p.cy + p.uy * p.L, col = p.rock ? '#ff5a4a' : p.end === 'jar' ? '#7dff8a' : '#ffe14d';
+    ctx.save(); ctx.lineCap = 'round'; ctx.setLineDash([2, 13]); ctx.lineDashOffset = -ft * 40;
+    ctx.strokeStyle = '#16204f'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(p.cx, p.cy); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.strokeStyle = col; ctx.lineWidth = 6; ctx.stroke(); ctx.setLineDash([]);
+    if (p.end === 'jar') { ctx.lineWidth = 5; ctx.strokeStyle = col; ctx.beginPath(); ctx.arc(jar.x, jar.y, HOLE + 10 + Math.sin(ft * 10) * 2, 0, 6.283); ctx.stroke(); }
+    else if (p.end === 'edge') { ctx.lineWidth = 6; ctx.strokeStyle = '#ff5a4a'; ctx.beginPath(); ctx.moveTo(ex - 10, ey - 10); ctx.lineTo(ex + 10, ey + 10); ctx.moveTo(ex + 10, ey - 10); ctx.lineTo(ex - 10, ey + 10); ctx.stroke(); }
+    else { ctx.fillStyle = col; ctx.strokeStyle = '#16204f'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(ex, ey, 7, 0, 6.283); ctx.fill(); ctx.stroke(); }
+    if (p.danger) { const b = p.danger; ctx.setLineDash([2, 13]); ctx.strokeStyle = '#16204f'; ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(jar.x, jar.y); ctx.stroke(); ctx.strokeStyle = '#ff5a4a'; ctx.lineWidth = 6; ctx.stroke(); ctx.setLineDash([]);
+      ctx.lineWidth = 4; ctx.strokeStyle = '#ff5a4a'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 6 + Math.sin(ft * 14) * 2, 0, 6.283); ctx.stroke(); ctx.beginPath(); ctx.arc(jar.x, jar.y, HOLE + 10, 0, 6.283); ctx.stroke(); }
+    ctx.restore(); });
+}
+let handPin = null, ringPin = null;
+function render() {
+  ctx.setTransform(K, 0, 0, K, 0, 0);
+  if (!bgCache || bgLevel !== li) buildBg(); if (!sprites) buildSprites();
+  ctx.drawImage(bgCache, 0, 0, W, H);
+  const sx = shake > 0 ? Math.sin(ft * 70) * 10 * shake : 0, sy = shake > 0 ? Math.cos(ft * 55) * 8 * shake : 0;
+  ctx.save(); ctx.translate(sx, sy);
+  ctx.save(); ctx.beginPath(); ctx.roundRect(TABLE.x - 14, TABLE.y - 30, TABLE.w + 28, TABLE.h + 44, TABLE.r); ctx.clip();
+  drawJar();
+  const ap = aim || ringPin;
+  const P = ap && state === 'play' ? pushes(ap[0], ap[1], ap[2], ap[3]) : [];
+  const hit = new Set(P.map(p => p.b));
+  // edge ghosts (falling off) and jar ghosts (dropping in)
+  ghosts.forEach(g => { const u = g.t / 0.35; ctx.save(); ctx.globalAlpha = 1 - u; const s = 1 - 0.6 * u; ctx.translate(g.kind === 'jar' ? lerp(g.x, jar.x, easeOut(u)) : g.x, g.kind === 'jar' ? lerp(g.y, jar.y, easeOut(u)) : g.y); ctx.scale(s, s); sprite(g.m, 0, 0, g.m === 'rock' ? RR : CR, g.m === 'rock' ? RR : CR); ctx.restore(); });
+  ctx.fillStyle = 'rgba(0,30,10,.32)';
+  bodies.forEach(b => { if (!b.alive) return; if (b.m === 'rock') { ctx.beginPath(); ctx.ellipse(b.x + 2, b.y + 6, b.r + 1, b.r * 0.8, 0, 0, 6.283); ctx.fill(); } else b.coins.forEach(c => { ctx.beginPath(); ctx.ellipse(b.x + c.dx + 2, b.y + c.dy + 6, CR + 1, CR * 0.8, 0, 0, 6.283); ctx.fill(); }); });
+  bodies.forEach(b => {
+    if (!b.alive) return;
+    const lift = hit.has(b) ? 3 + Math.sin(ft * 12) * 1.5 : 0, jig = b.hitT > 0 ? Math.sin(ft * 90) * 2.5 * b.hitT / 0.25 : 0;
+    const sp = Math.hypot(b.vx, b.vy), wob = sp > 30 ? Math.sin(ft * 30 + b.sp) * 1.2 : 0;
+    if (b.m === 'rock') { sprite('rock', b.x + jig, b.y - lift, RR, RR); if (hit.has(b)) { ctx.strokeStyle = '#ff6b5a'; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(b.x, b.y - lift, b.r + 2.5, 0, 6.283); ctx.stroke(); } return; }
+    if (hit.has(b)) b.coins.forEach(c => { ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(b.x + c.dx, b.y + c.dy - lift, CR + 3, 0, 6.283); ctx.fill(); });
+    b.coins.forEach((c, k) => sprite(c.m, b.x + c.dx + jig, b.y + c.dy - lift + (k % 2 ? wob : -wob), CR, CR));
+  });
+  if (ap && state === 'play') drawSwipe(ap, P);   // drawn over the piles so the swipe and its slide lines read
+  ctx.restore();
+  waves.forEach(w => { const u = w.t / w.life;
+    ctx.save(); ctx.globalAlpha = 1 - u;
+    ctx.strokeStyle = w.c; ctx.lineWidth = 12 * (1 - u) + 2; ctx.beginPath(); ctx.arc(w.x, w.y, w.r * (0.35 + 0.75 * easeOut(u)), 0, 6.283); ctx.stroke();
+    ctx.restore(); });
+  hammersFx.forEach(h => { const u = h.t / 0.45, e = easeOut(clamp(u / 0.3, 0, 1)), a = Math.atan2(h.y1 - h.y0, h.x1 - h.x0); ctx.save(); ctx.globalAlpha = u > 0.6 ? (1 - u) / 0.4 : 1; ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 10 * (1 - u); ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(h.x0, h.y0); ctx.lineTo(lerp(h.x0, h.x1, e), lerp(h.y0, h.y1, e)); ctx.stroke(); hammerIcon(lerp(h.x0, h.x1, e), lerp(h.y0, h.y1, e), 2.6, a + Math.PI / 2); ctx.restore(); });
+  if (handOn && state === 'play' && L.hand && !aim) { const s = L.hand, b = (ft % 1.8) / 1.8, u = easeOut(clamp((b - 0.15) / 0.5, 0, 1)), x = lerp(s[0], s[2], u), y = lerp(s[1], s[3], u); ctx.save(); ctx.globalAlpha = b > 0.85 ? (1 - b) / 0.15 : 1; if (u > 0) { ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.lineWidth = 8; ctx.lineCap = 'round'; ctx.setLineDash([2, 14]); ctx.beginPath(); ctx.moveTo(s[0], s[1]); ctx.lineTo(x, y); ctx.stroke(); } drawHand(x, y); ctx.restore(); }
+  if (handPin) drawHand(handPin[0], handPin[1]);
+  ctx.restore();
+  if (flash > 0) { ctx.fillStyle = crack ? 'rgba(255,90,70,' + (flash * 1.4) + ')' : 'rgba(255,248,220,' + (flash * 1.2) + ')'; ctx.fillRect(0, 0, W, H); }
+  if (tipOn && L.tip && state === 'play') { const b = 1 + Math.sin(ft * 4) * 0.04; ctx.save(); ctx.translate(170, 794); ctx.scale(b, b); txt(L.tip, 0, 0, 22, '#ffe14d', { maxW: 270 }); ctx.restore(); }
+  drawHud();
+  flyers.forEach(f => { if (f.t < 0) return; const r = f.big ? (f.t < f.fl ? 13 : lerp(13, 8, clamp((f.t - f.fl) / .45, 0, 1))) : (f.t < f.fl ? 9.5 : lerp(9.5, 7, clamp((f.t - f.fl) / .45, 0, 1))); spinCoin(f.x, f.y, r, f.sp + f.t * 22, f.m); });
+  parts.forEach(p => { const a = 1 - p.t / p.life; ctx.globalAlpha = clamp(a * 1.5, 0, 1); if (p.coin) { spinCoin(p.x, p.y, p.r, p.sp + p.t * 8, p.m); } else { ctx.fillStyle = p.c; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (0.5 + 0.5 * a), 0, 6.283); ctx.fill(); } });
+  ctx.globalAlpha = 1;
+  pops.forEach(p => { const t = p.t - (p.delay || 0); if (t < 0) return; const u = t / p.life; const s = t < 0.25 ? backOut(t / 0.25) : 1; ctx.save(); ctx.globalAlpha = u > 0.7 ? (1 - u) / 0.3 : 1; ctx.translate(p.x, p.y - p.rise * easeOut(u)); ctx.rotate(p.rot); ctx.scale(s, s); txt(p.s, 0, 0, p.size, p.color); ctx.restore(); });
+  if (sweepT >= 0 && sweepT < 1.6) { const u = sweepT, s = u < 0.3 ? backOut(u / 0.3) : 1; ctx.save(); ctx.globalAlpha = u > 1.2 ? (1.6 - u) / 0.4 : 1; ctx.translate(195, 430); ctx.rotate(-0.06); ctx.scale(s, s); txt('CLEAN SWEEP!', 0, 0, 46, '#7dff8a'); ctx.restore(); }
+  if (slow && !settled()) { ctx.save(); ctx.globalAlpha = 0.3; const g = ctx.createRadialGradient(195, 456, 180, 195, 456, 520); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, '#000'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore(); }
+}
+function drawHud() {
+  const tb = 1 + 0.16 * tapsBump, low = hammers <= 1 && state === 'play';
+  ctx.save(); ctx.translate(TILE.x + TILE.w / 2, TILE.y + TILE.h / 2); ctx.scale(tb, tb);
+  ctx.fillStyle = '#16204f'; rr(-TILE.w / 2, -TILE.h / 2 + 4, TILE.w, TILE.h, 14); ctx.fill();
+  ctx.fillStyle = low ? (Math.sin(ft * 8) > 0 ? '#ff6b5a' : '#ff8a1f') : '#ffd23f'; rr(-TILE.w / 2, -TILE.h / 2, TILE.w, TILE.h, 14); ctx.fill(); ctx.strokeStyle = '#16204f'; ctx.lineWidth = 3; ctx.stroke();
+  hammerIcon(-20, -8, 0.85, 0.5);
+  txt(String(hammers), hammers >= 10 ? 14 : 16, -9, hammers >= 10 ? 26 : 30, '#ffffff');
+  txt('HAMMERS', 0, 21, 11, '#ffffff');
+  ctx.restore();
+  txt('Level ' + (li + 1), 195, 30, 24, '#ffffff');
+  const pb = 1 + 0.12 * pillBump;
+  ctx.save(); ctx.translate(PILL.x, PILL.y); ctx.scale(pb, pb);
+  ctx.fillStyle = '#16204f'; rr(-100, -18, 200, 42, 21); ctx.fill();
+  ctx.fillStyle = '#2a3a9e'; rr(-100, -22, 200, 42, 21); ctx.fill(); ctx.strokeStyle = '#16204f'; ctx.lineWidth = 3; ctx.stroke();
+  spinCoin(-70, -1, 15, ft * 3, 3);
+  txt('$' + Math.floor(shown).toLocaleString('en-US'), 14, -1, 24, '#ffe14d');
+  ctx.restore();
+  // jar bar: fills with every coin in the jar; the white tick is the line to reach, the end is Clean Sweep
+  const fr = total ? clamp(inJar / total, 0, 1) : 0, ln = need / total, ok = inJar >= need;
+  ctx.fillStyle = '#16204f'; rr(95, 114, 200, 24, 12); ctx.fill(); ctx.fillStyle = '#4a2812'; rr(98, 117, 194, 18, 9); ctx.fill();
+  if (fr > 0) { ctx.fillStyle = ok ? '#34c759' : '#e0a114'; rr(98, 117, Math.max(18, 194 * fr), 18, 9); ctx.fill(); }
+  txt('FILL THE JAR', 106, 126, 12, '#ffe9a8', { align: 'left' });
+  ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#16204f'; ctx.lineWidth = 2; rr(98 + 194 * ln - 2.5, 110, 5, 32, 2.5); ctx.fill(); ctx.stroke();
+  txt('★', 304, 126, 18, inJar === total ? '#ffd23f' : '#8a6a3a');
+}
+
+// ---------- loop ----------
+let last = performance.now();
+function frame(now) {
+  let dt = Math.min(0.05, (now - last) / 1000) * speedK; last = now;
+  if (slow && !settled()) dt *= 0.4;
+  if (slow && settled()) slow = 0;
+  if (!frozen && speedK > 0) update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+// ---------- test hooks ----------
+// headless run of a sequence of slams (or a policy), same physics as the game, no fx
+function settle() { for (let i = 0; i < 120 * 12 && !settled(); i++) physStep(true); for (const b of bodies) { b.vx = 0; b.vy = 0; } }
+function outcome() { return rocksIn ? 'rock' : (inJar >= need && (coinsLeft() === 0 || hammers === 0)) ? 'win' : (inJar + coinsLeft() < need || hammers <= 0) ? 'fail' : 'play'; }
+function runPolicy(lv, policy, seed) {
+  buildLevel(lv); const r = rng(seed); const taps = [];
+  for (let it = 0; it < 40 && outcome() === 'play'; it++) {
+    const p = policy(r); if (!p) break; taps.push(p);
+    if (!pushes(p[0], p[1], p[2], p[3]).length) continue;
+    applySlam(p[0], p[1], p[2], p[3]); hammers--; used++; settle();
+  }
+  // a player who reached the line with coins left keeps slamming until out of hammers; outcome() covers that
+  return { res: outcome(), inJar, total, need, lost, clean: inJar === total && !rocksIn, taps };
+}
+const gauss = r => (r() + r() + r() - 1.5) * 1.15;
+// clumps of coins still on the table (what a player sees as "piles")
+function coinClumps() { return bodies.filter(b => b.alive && b.m !== 'rock').map(b => ({ cx: b.x, cy: b.y, R: b.r, n: b.coins.length })); }
+const swipeAt = (c, a, len, back) => { const ux = Math.cos(a), uy = Math.sin(a), x0 = c.cx - ux * (c.R + back), y0 = c.cy - uy * (c.R + back); return [x0, y0, x0 + ux * len, y0 + uy * len].map(v => Math.round(v * 10) / 10); };
+// careless: picks a random pile and swipes through it roughly toward the jar: angle off by sd ~11 deg, random
+// length 70-190 px (so random strength), starts 10-40 px behind the pile. It only checks the preview for red
+// (a rock about to go in, or a rock in the pile's way that would be shoved in) and re-aims then (up to 4 times); still red, it swipes that rock away from the jar instead
+// (random angle within +-63 deg). It ignores open edges and stars.
+const careless = r => { const A = coinClumps(); if (!A.length) return null; let p = null;
+  // a rock sitting on the straight line from the chosen pile to the jar is the obvious obstacle: 4 times in 5 it
+  // first swipes that rock sideways (random side, sloppy angle)
+  { const c = A[Math.floor(r() * A.length)], dj = Math.hypot(jar.x - c.cx, jar.y - c.cy), ux = (jar.x - c.cx) / dj, uy = (jar.y - c.cy) / dj;
+    const rk = bodies.find(b => b.alive && b.m === 'rock' && (b.x - c.cx) * ux + (b.y - c.cy) * uy > 0 && (b.x - c.cx) * ux + (b.y - c.cy) * uy < dj && Math.abs((b.x - c.cx) * -uy + (b.y - c.cy) * ux) < c.R * 0.8 + b.r);
+    if (rk && r() < 0.8) { const a = Math.atan2(uy, ux) + (r() < 0.5 ? 1 : -1) * Math.PI / 2 + gauss(r) * 0.3; const p = swipeAt({ cx: rk.x, cy: rk.y, R: rk.r }, a, 70 + r() * 120, 10 + r() * 30); if (!paths(pushes(...p)).some(q => q.end === 'jar')) return p; } }
+  for (let k = 0; k < 5; k++) { const c = A[Math.floor(r() * A.length)]; const a = Math.atan2(jar.y - c.cy, jar.x - c.cx) + gauss(r) * 0.2;
+    p = swipeAt(c, a, 70 + r() * 120, 10 + r() * 30);
+    const red = paths(pushes(...p)).find(q => (q.rock && q.end === 'jar') || q.danger);
+    if (!red) return p;
+    // red again on the last look: it moves the rock that is in the way instead, roughly away from the jar
+    if (k === 4) { const q = pushes(...p).find(z => z.b.m === 'rock'), rk = red.danger || (q && q.b); if (rk) { const a = Math.atan2(rk.y - jar.y, rk.x - jar.x) + (r() - 0.5) * 2.2; return swipeAt({ cx: rk.x, cy: rk.y, R: rk.r }, a, 70 + r() * 120, 10 + r() * 30); } } }
+  return p; };
+// blind: swipes through a random pile in a random direction, random length
+const blind = r => { const A = coinClumps(); if (!A.length) return null; const c = A[Math.floor(r() * A.length)]; return swipeAt(c, r() * 6.283, 70 + r() * 120, 10 + r() * 30); };
+function seqRun(lv, taps) { let k = 0; return runPolicy(lv, () => taps[k++] || null, 1); }
+
+const cp = b => Object.assign({}, b, { coins: b.coins.map(c => Object.assign({}, c)) });
+function snap() { return { b: bodies.map(cp), v: [inJar, rocksIn, lost, hammers, used] }; }
+function restore(s) { bodies = s.b.map(cp); [inJar, rocksIn, lost, hammers, used] = s.v; }
+// greedy designer solver: tries taps behind every coin (12 angles x 3 distances), keeps the best slam each step
+function greedy(lv) {
+  buildLevel(lv); const seq = [];
+  while (outcome() === 'play' && seq.length < L.hammers) {
+    const S = snap(); let best = null;
+    for (const c of coinClumps()) for (let k = 0; k < 36; k++) for (const len of [80, 130, 190]) {
+      const p = swipeAt(c, k / 36 * 6.283, len, 20); restore(S); if (!pushes(...p).length) continue;
+      applySlam(...p); settle();
+      const dist = bodies.filter(b => b.alive && b.m !== 'rock').reduce((s, b) => s + b.coins.length * Math.hypot(b.x - jar.x, b.y - jar.y), 0);
+      const dev = Math.abs(Math.atan2(Math.sin(k / 36 * 6.283 - Math.atan2(jar.y - c.cy, jar.x - c.cx)), Math.cos(k / 36 * 6.283 - Math.atan2(jar.y - c.cy, jar.x - c.cx))));
+      const sc = inJar * 100 - rocksIn * 1e5 - lost * 150 - dist / 10 - dev * 20;   // prefer the plain read: straight at the jar
+      if (!best || sc > best.sc) best = { sc, p };
+    }
+    restore(S); if (!best) break; seq.push(best.p); applySlam(...best.p); hammers--; used++; settle();
+  }
+  return { seq, res: outcome(), inJar, total, lost };
+}
+window.G2 = { greedy };
+window.G = {
+  state: () => ({ level: li + 1, hammers, used, stash, inJar, need, total, lost, rocksIn, coinsLeft: coinsLeft(), state, busy: !settled() || ghosts.length > 0 || flyers.length > 0, sol: SOLS[li] || [], budget: L.hammers, name: L.name, jar: [jar.x, jar.y] }),
+  bodies: () => bodies.filter(b => b.alive).map(b => [Math.round(b.x), Math.round(b.y), b.m, b.coins.length]),
+  tap: doSlam, swipe: (a) => doSlam(...a), careless: (lv, s) => runPolicy(lv, careless, s), blind: (lv, s) => runPolicy(lv, blind, s), seq: seqRun,
+  setSols: a => { a.forEach((s, i) => SOLS[i] = s); },
+  setSpeed: k => { speedK = k; }, freeze: b => { frozen = b; },
+  advance: s => { for (let i = 0; i < s * 60; i++) update(1 / 60); },
+  load: n => buildLevel(n - 1), levels: LEVELS.length,
+  hand: (x, y) => { handPin = x === null ? null : [x, y]; },
+  ring: (a) => { ringPin = a || null; },
+};
+
+fit();
+buildLevel((parseInt(QS.get('level'), 10) || 1) - 1);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

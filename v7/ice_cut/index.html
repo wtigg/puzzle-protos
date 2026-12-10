@@ -1,0 +1,1058 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Ice Cut</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+<style>
+:root{--blue:#1F6FEB;--deep:#0E3E9E;--yellow:#FFC928;--green:#3DD34A;--red:#FF4D5E}
+html,body{margin:0;height:100%;overflow:hidden;background:#2A86F5;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#root{position:relative;width:390px;height:844px;flex:none;overflow:hidden;font-family:'Lilita One','Arial Rounded MT Bold',system-ui,sans-serif;color:#fff}
+canvas{position:absolute;left:0;top:0;width:390px;height:844px;display:block}
+.txt{paint-order:stroke fill;-webkit-text-stroke:5px var(--deep)}
+#moves{position:absolute;left:14px;top:26px;width:84px;height:56px;pointer-events:none}
+#moves .tab{position:absolute;left:50%;top:-10px;transform:translateX(-50%);background:linear-gradient(#FFD84D,#FFA51F);border:3px solid #fff;border-radius:10px;padding:1px 10px 2px;font-size:14px;color:#7A3B00;white-space:nowrap;box-shadow:0 2px 0 #C86F00;z-index:2;letter-spacing:.3px}
+#moves .box{position:absolute;inset:0;background:linear-gradient(#4FA6FF,#1F64E0);border:3px solid #fff;border-radius:16px;box-shadow:0 3px 0 #0B3A99;display:flex;align-items:center;justify-content:center;gap:3px;box-sizing:border-box}
+#moves svg{width:24px;height:30px}
+#moves .n{font-size:32px;line-height:1}
+#moves.bump .box{animation:bump .35s}
+#moves.low .box{background:linear-gradient(#FF8A5C,#E8402A);box-shadow:0 4px 0 #9A2210,inset 0 -6px 0 rgba(120,20,0,.35)}
+#moves.low .n{color:#FFF3B0}
+@keyframes bump{0%{transform:scale(1)}40%{transform:scale(1.18)}100%{transform:scale(1)}}
+#top{position:absolute;left:100px;right:100px;top:22px;text-align:center;pointer-events:none}
+#lvl{font-size:24px;letter-spacing:.5px}
+#obj{display:inline-flex;align-items:center;gap:6px;margin-top:6px;height:34px;padding:0 14px 0 8px;border-radius:17px;background:#fff;border:3px solid #FFC928;box-shadow:0 3px 0 #B5650A;color:#1F4FB8;font-size:20px}
+#obj svg{width:26px;height:26px}
+#obj.done .arw path{stroke:#fff}
+#obj.done{background:linear-gradient(#8BF06B,#2FBF3A);color:#fff;border-color:#fff}
+#obj.bump{animation:bump .3s}
+#dbg{position:absolute;right:12px;top:72px;gap:6px}
+#sndw{position:absolute;right:12px;top:24px}
+.rb{width:40px;height:40px;border-radius:50%;border:3px solid #fff;background:linear-gradient(#4FA6FF,#1F64E0);box-shadow:0 3px 0 #0B3A99;color:#fff;font:inherit;font-size:18px;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer}
+.rb svg{width:22px;height:22px}
+.rb:active{transform:translateY(2px);box-shadow:0 1px 0 #0B3A99}
+#bottom{position:absolute;left:0;right:0;top:790px;display:flex;justify-content:center;gap:14px}
+.pill{height:44px;min-width:128px;border-radius:22px;border:3px solid #fff;font:inherit;font-size:19px;color:#fff;display:flex;align-items:center;justify-content:center;gap:7px;padding:0 16px;cursor:pointer;letter-spacing:.3px}
+.pill svg{width:22px;height:22px}
+.pill:active{transform:translateY(3px)}
+#restart{background:linear-gradient(#7BEA5C,#2DB83A);box-shadow:0 4px 0 #1C7A24}
+#hint{position:absolute;left:50%;top:540px;transform:translateX(-50%);background:#fff;border:4px solid #2E7BF0;border-radius:16px;padding:7px 18px;font-size:20px;color:#1F5FD0;box-shadow:0 5px 0 #1349B5;white-space:nowrap;pointer-events:none;display:none;animation:pulse 1.2s ease-in-out infinite;text-align:center;z-index:5}
+#hint small{display:block;font-size:15px;opacity:.85;margin-top:1px}
+#hint.warn{border-color:#E8402A;color:#C22A12;box-shadow:0 5px 0 #9A2210}
+@keyframes pulse{50%{transform:translateX(-50%) scale(1.05)}}
+#overlay{position:absolute;inset:0;background:rgba(8,40,120,.45);display:none;align-items:center;justify-content:center;z-index:20}
+#overlay.show{display:flex}
+.card{width:300px;padding:26px 18px 22px;border-radius:28px;background:linear-gradient(#59B2FF,#1F64E0);border:5px solid #fff;box-shadow:0 8px 0 #0B3A99,0 20px 40px rgba(0,20,80,.35);text-align:center;animation:pop .45s cubic-bezier(.2,1.6,.4,1)}
+.card h2{margin:0 0 6px;font-size:36px;font-weight:normal}
+.card p{margin:0 0 16px;font-size:19px;color:#DDF0FF}
+.card .big{height:58px;min-width:190px;font-size:26px;margin:0 auto}
+.card .go{background:linear-gradient(#7BEA5C,#2DB83A);box-shadow:0 5px 0 #1C7A24}
+.card .retry{background:linear-gradient(#FFD84D,#FFA51F);box-shadow:0 5px 0 #C86F00;color:#7A3B00}
+.card .ico{font-size:52px;line-height:1;margin-bottom:6px}
+.card .stars{font-size:46px;line-height:1;margin-bottom:6px;letter-spacing:2px}
+.card .stars .off{filter:grayscale(1) brightness(.75);opacity:.55}
+@keyframes pop{0%{transform:scale(.3);opacity:0}100%{transform:scale(1);opacity:1}}
+#banner{position:absolute;left:0;right:0;top:300px;text-align:center;font-size:64px;display:none;z-index:15;pointer-events:none;-webkit-text-stroke:8px #C2410C;color:#FFE14D;text-shadow:0 6px 0 #9A3412}
+#banner.show{display:block;animation:ban 1.1s cubic-bezier(.2,1.6,.4,1) forwards}
+@keyframes ban{0%{transform:scale(.2) rotate(-8deg);opacity:0}25%{transform:scale(1.15) rotate(3deg);opacity:1}45%{transform:scale(1) rotate(-2deg)}85%{opacity:1}100%{transform:scale(1.05);opacity:0}}
+#dbg{display:none}
+body.dbg #dbg{display:flex}
+#rstw{position:absolute;right:60px;top:24px}
+</style>
+</head>
+<body>
+<div id="wrap"><div id="root">
+  <canvas id="cv"></canvas>
+  <div id="moves"><div class="box">
+    <svg viewBox="0 0 24 30"><path d="M5 27 L19 4 L21 6 L11 24 Z" fill="#E8FAFF" stroke="#0E3E9E" stroke-width="2" stroke-linejoin="round"/><path d="M4 28 L8 21 L11 23 L7 29 Z" fill="#FF6B3D" stroke="#0E3E9E" stroke-width="2" stroke-linejoin="round"/></svg>
+    <span class="n txt" id="movesN">2</span></div></div>
+  <div id="top"><div id="lvl" class="txt">Level 1</div><div id="obj"><svg viewBox="0 0 26 26"><circle cx="13" cy="15" r="9.5" fill="#FF9A1F" stroke="#D96200" stroke-width="2"/><ellipse cx="16" cy="5" rx="4.5" ry="2.2" fill="#3FBF3F" transform="rotate(-25 16 5)"/><ellipse cx="9.5" cy="11.5" rx="2.6" ry="1.5" fill="#fff" opacity=".6" transform="rotate(-35 9.5 11.5)"/></svg><span id="objN">0/0</span><svg class="arw" viewBox="0 0 16 26" style="width:12px"><path d="M3 9 L13 9 M9 4 L14 9 L9 14" fill="none" stroke="#1F4FB8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 4)"/></svg><svg viewBox="0 0 26 26"><path d="M5 4 H21 L19 17 H7 Z" fill="#DFF6FF" stroke="#2A8FD8" stroke-width="2" stroke-linejoin="round"/><path d="M6.4 12 H19.6 L19 17 H7 Z" fill="#FF6FA0"/><rect x="4" y="17" width="18" height="6" rx="2.5" fill="#E0283D" stroke="#fff" stroke-width="1.2"/></svg></div></div>
+  <div id="sndw"><button class="rb" id="snd" title="Sound"></button></div>
+  <div id="rstw"><button class="rb" id="restart" title="Restart"><svg viewBox="0 0 24 24"><path d="M19 8 A8.5 8.5 0 1 0 20.5 14" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><path d="M20.5 2.5 V8.5 H14.5" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+  <div id="dbg"><button class="rb" id="prev" title="Prev level">&#9664;</button><button class="rb" id="skip" title="Skip level">&#9654;</button></div>
+  <div id="hint">Swipe to cut!</div>
+  <div id="banner" class="txt">AWESOME!</div>
+  <div id="overlay"></div>
+</div></div>
+<script>
+(function(){
+'use strict';
+const {Engine, Bodies, Body, Composite, Events, Vertices} = Matter;
+const W = 390, H = 844;
+const qs = new URLSearchParams(location.search);
+if (qs.get('clean') === '1') document.body.classList.add('clean');
+if (qs.get('dbg') === '1') document.body.classList.add('dbg');
+
+// ---------- layout (world space; the blender sits at the bottom of a tall world) ----------
+let WH = H, base = 0, maxCam = 0;
+const JAR = {top: 660, bot: 752, l: 108, r: 282, bl: 124, br: 266, cx: 195};
+let FUN_Y = 540;
+const NAIL_R = 7, BLAST = 135, SLOW_LEN = 2.2;
+function setWorld(h){
+  WH = Math.max(H, h||H); base = WH - H; maxCam = base;
+  Object.assign(JAR, {top: base+660, bot: base+752}); FUN_Y = base+540;
+}
+
+const FRUIT = {
+  orange:{c:'#FF9A1F'}, lemon:{c:'#FFD93D'}, strawberry:{c:'#FF3355'},
+  kiwi:{c:'#7ED957'}, cherry:{c:'#E8173A'}, grape:{c:'#9B4DDB'}
+};
+const isFruit = g => !!FRUIT[g.type];
+
+// ---------- levels: generated by tools/level_gen.py (world coords, y down, blender at the bottom) ----------
+const LEVELS = /*LEVELS*/[{"name":"Cut the ice","h":844,"cuts":4,"blocks":[{"poly":[[121,230],[179,230],[179,380],[121,380]],"nails":[[150,252]],"items":[["orange",150,338,19]]},{"poly":[[211,230],[269,230],[269,380],[211,380]],"nails":[[240,252]],"items":[["strawberry",240,338,19]]}],"ledges":[],"hints":[{"at":0,"line":[104,290,286,290],"tip":"Swipe to cut the ice!<br><small>Nails hold the ice. No nail, it falls.</small>","warn":false}]},{"name":"Floors","h":830,"cuts":4,"blocks":[{"poly":[[181,140],[239,140],[239,290],[181,290]],"nails":[[210,162]],"items":[["kiwi",210,248,19]]},{"poly":[[261,140],[319,140],[319,290],[261,290]],"nails":[[290,162]],"items":[["lemon",290,248,19]]},{"poly":[[2,416],[388,416],[388,454],[2,454]],"nails":[[40,435]],"items":[]},{"poly":[[240,371],[284,371],[284,415],[240,415]],"nails":[],"items":[["grape",262,393,16]]}],"ledges":[[[0,350],[142,416],[0,416]]],"hints":[{"at":0,"line":[164,200,336,200],"tip":"Cut both in one swipe","warn":false},{"at":1,"line":[120,358,120,490],"tip":"Cut the floor next to the nail","warn":false}]},{"name":"Going down","h":1044,"cuts":5,"blocks":[{"poly":[[161,150],[219,150],[219,300],[161,300]],"nails":[[190,172]],"items":[["cherry",190,258,19]]},{"poly":[[226,150],[284,150],[284,300],[226,300]],"nails":[[255,172]],"items":[["orange",255,258,19]]},{"poly":[[291,150],[349,150],[349,300],[291,300]],"nails":[[320,172]],"items":[["strawberry",320,258,19]]},{"poly":[[2,406],[388,406],[388,444],[2,444]],"nails":[[40,425]],"items":[]},{"poly":[[240,361],[284,361],[284,405],[240,405]],"nails":[],"items":[["kiwi",262,383,16]]},{"poly":[[388,630],[2,630],[2,668],[388,668]],"nails":[[350,649]],"items":[]},{"poly":[[130,585],[174,585],[174,629],[130,629]],"nails":[],"items":[["lemon",152,607,16]]},{"poly":[[82,585],[126,585],[126,629],[82,629]],"nails":[],"items":[["grape",104,607,16]]}],"ledges":[[[0,340],[142,406],[0,406]],[[390,564],[248,630],[390,630]]],"hints":[{"at":0,"line":[144,210,366,210],"tip":"One swipe, three cuts!","warn":false}]},{"name":"Long way down","h":2432,"cuts":13,"blocks":[{"poly":[[151,150],[209,150],[209,300],[151,300]],"nails":[[180,172]],"items":[["cherry",180,258,19]]},{"poly":[[221,184],[279,184],[279,334],[221,334]],"nails":[[250,206]],"items":[["orange",250,292,19]]},{"poly":[[291,218],[349,218],[349,368],[291,368]],"nails":[[320,240]],"items":[["strawberry",320,326,19]]},{"poly":[[2,484],[388,484],[388,522],[2,522]],"nails":[[40,503]],"items":[]},{"poly":[[216,439],[260,439],[260,483],[216,483]],"nails":[],"items":[["kiwi",238,461,16]]},{"poly":[[264,439],[308,439],[308,483],[264,483]],"nails":[],"items":[["lemon",286,461,16]]},{"poly":[[2,672],[120,712],[120,886],[2,886]],"nails":[[40,718]],"items":[["grape",60,826,19]]},{"poly":[[388,672],[270,712],[270,886],[388,886]],"nails":[[350,718]],"items":[["cherry",330,826,19]]},{"poly":[[388,1032],[2,1032],[2,1070],[388,1070]],"nails":[[350,1051]],"items":[]},{"poly":[[130,987],[174,987],[174,1031],[130,1031]],"nails":[],"items":[["orange",152,1009,16]]},{"poly":[[82,987],[126,987],[126,1031],[82,1031]],"nails":[],"items":[["strawberry",104,1009,16]]},{"poly":[[2,1276],[388,1276],[388,1314],[2,1314]],"nails":[[40,1295]],"items":[]},{"poly":[[216,1231],[260,1231],[260,1275],[216,1275]],"nails":[],"items":[["kiwi",238,1253,16]]},{"poly":[[264,1231],[308,1231],[308,1275],[264,1275]],"nails":[],"items":[["lemon",286,1253,16]]},{"poly":[[2,1430],[388,1430],[388,1468],[2,1468]],"nails":[[40,1449]],"items":[]},{"poly":[[240,1385],[284,1385],[284,1429],[240,1429]],"nails":[],"items":[["grape",262,1407,16]]},{"poly":[[2,1618],[120,1658],[120,1832],[2,1832]],"nails":[[40,1664]],"items":[["cherry",60,1772,19]]},{"poly":[[388,1658],[270,1698],[270,1872],[388,1872]],"nails":[[350,1704]],"items":[["orange",330,1812,19]]},{"poly":[[388,2018],[2,2018],[2,2056],[388,2056]],"nails":[[350,2037]],"items":[]},{"poly":[[153,1973],[197,1973],[197,2017],[153,2017]],"nails":[],"items":[["strawberry",175,1995,16]]},{"poly":[[106,1973],[150,1973],[150,2017],[106,2017]],"nails":[],"items":[["kiwi",128,1995,16]]},{"poly":[[59,1973],[103,1973],[103,2017],[59,2017]],"nails":[],"items":[["lemon",81,1995,16]]}],"ledges":[[[0,418],[142,484],[0,484]],[[390,966],[248,1032],[390,1032]],[[0,1210],[142,1276],[0,1276]],[[0,1364],[142,1430],[0,1430]],[[390,1952],[248,2018],[390,2018]]],"hints":[{"at":0,"line":[134,188,366,300],"tip":"Slanted swipe!","warn":false},{"at":2,"line":[8,774,382,774],"tip":"Cut both walls at once","warn":false},{"at":4,"line":[120,1218,120,1504],"tip":"One swipe, two floors!","warn":false}]},{"name":"Rocks","h":2664,"cuts":14,"blocks":[{"poly":[[146,150],[204,150],[204,300],[146,300]],"nails":[[175,172]],"items":[["grape",175,258,19]]},{"poly":[[216,150],[274,150],[274,300],[216,300]],"nails":[[245,172]],"items":[["cherry",245,258,19]]},{"poly":[[286,150],[344,150],[344,300],[286,300]],"nails":[[315,172]],"items":[["orange",315,258,19]]},{"poly":[[2,416],[388,416],[388,454],[2,454]],"nails":[[40,435]],"items":[]},{"poly":[[216,371],[260,371],[260,415],[216,415]],"nails":[],"items":[["strawberry",238,393,16]]},{"poly":[[264,371],[308,371],[308,415],[264,415]],"nails":[],"items":[["kiwi",286,393,16]]},{"poly":[[2,604],[120,644],[120,818],[2,818]],"nails":[[40,650]],"items":[["rock",60,700,17],["lemon",60,774,18]]},{"poly":[[388,604],[270,644],[270,818],[388,818]],"nails":[[350,650]],"items":[["rock",330,700,17],["grape",330,774,18]]},{"poly":[[388,964],[2,964],[2,1002],[388,1002]],"nails":[[350,983]],"items":[]},{"poly":[[130,919],[174,919],[174,963],[130,963]],"nails":[],"items":[["cherry",152,941,16]]},{"poly":[[82,919],[126,919],[126,963],[82,963]],"nails":[],"items":[["orange",104,941,16]]},{"poly":[[2,1152],[120,1192],[120,1366],[2,1366]],"nails":[[40,1198]],"items":[["strawberry",60,1306,19]]},{"poly":[[388,1152],[270,1192],[270,1366],[388,1366]],"nails":[[350,1198]],"items":[["kiwi",330,1306,19]]},{"poly":[[2,1512],[388,1512],[388,1550],[2,1550]],"nails":[[40,1531]],"items":[]},{"poly":[[216,1467],[260,1467],[260,1511],[216,1511]],"nails":[],"items":[["lemon",238,1489,16]]},{"poly":[[264,1467],[308,1467],[308,1511],[264,1511]],"nails":[],"items":[["grape",286,1489,16]]},{"poly":[[2,1666],[388,1666],[388,1704],[2,1704]],"nails":[[40,1685]],"items":[]},{"poly":[[216,1621],[260,1621],[260,1665],[216,1665]],"nails":[],"items":[["cherry",238,1643,16]]},{"poly":[[264,1621],[308,1621],[308,1665],[264,1665]],"nails":[],"items":[["orange",286,1643,16]]},{"poly":[[2,1854],[120,1894],[120,2068],[2,2068]],"nails":[[40,1900]],"items":[["rock",60,1950,17],["strawberry",60,2024,18]]},{"poly":[[388,1890],[270,1930],[270,2104],[388,2104]],"nails":[[350,1936]],"items":[["rock",330,1986,17],["kiwi",330,2060,18]]},{"poly":[[388,2250],[2,2250],[2,2288],[388,2288]],"nails":[[350,2269]],"items":[]},{"poly":[[153,2205],[197,2205],[197,2249],[153,2249]],"nails":[],"items":[["lemon",175,2227,16]]},{"poly":[[106,2205],[150,2205],[150,2249],[106,2249]],"nails":[],"items":[["grape",128,2227,16]]},{"poly":[[59,2205],[103,2205],[103,2249],[59,2249]],"nails":[],"items":[["cherry",81,2227,16]]}],"ledges":[[[0,350],[142,416],[0,416]],[[390,898],[248,964],[390,964]],[[0,1446],[142,1512],[0,1512]],[[0,1600],[142,1666],[0,1666]],[[390,2184],[248,2250],[390,2250]]],"hints":[{"at":2,"line":[8,737,382,737],"tip":"Cut under the rocks!<br><small>Rocks break the blender</small>","warn":true}]},{"name":"Rock curtain","h":3170,"cuts":16,"blocks":[{"poly":[[146,150],[204,150],[204,340],[146,340]],"nails":[[175,172]],"items":[["rock",175,220,16],["orange",175,296,18]]},{"poly":[[216,180],[274,180],[274,370],[216,370]],"nails":[[245,202]],"items":[["rock",245,250,16],["strawberry",245,326,18]]},{"poly":[[286,210],[344,210],[344,400],[286,400]],"nails":[[315,232]],"items":[["rock",315,280,16],["kiwi",315,356,18]]},{"poly":[[2,516],[388,516],[388,554],[2,554]],"nails":[[40,535]],"items":[]},{"poly":[[193,471],[237,471],[237,515],[193,515]],"nails":[],"items":[["lemon",215,493,16]]},{"poly":[[240,471],[284,471],[284,515],[240,515]],"nails":[],"items":[["grape",262,493,16]]},{"poly":[[287,471],[331,471],[331,515],[287,515]],"nails":[],"items":[["cherry",309,493,16]]},{"poly":[[2,704],[120,744],[120,918],[2,918]],"nails":[[40,750]],"items":[["rock",60,800,17],["orange",60,874,18]]},{"poly":[[388,748],[270,788],[270,962],[388,962]],"nails":[[350,794]],"items":[["rock",330,844,17],["strawberry",330,918,18]]},{"poly":[[388,1108],[2,1108],[2,1146],[388,1146]],"nails":[[350,1127]],"items":[]},{"poly":[[130,1063],[174,1063],[174,1107],[130,1107]],"nails":[],"items":[["kiwi",152,1085,16]]},{"poly":[[82,1063],[126,1063],[126,1107],[82,1107]],"nails":[],"items":[["lemon",104,1085,16]]},{"poly":[[388,1262],[2,1262],[2,1300],[388,1300]],"nails":[[350,1281]],"items":[]},{"poly":[[130,1217],[174,1217],[174,1261],[130,1261]],"nails":[],"items":[["grape",152,1239,16]]},{"poly":[[82,1217],[126,1217],[126,1261],[82,1261]],"nails":[],"items":[["cherry",104,1239,16]]},{"poly":[[2,1450],[120,1490],[120,1664],[2,1664]],"nails":[[40,1496]],"items":[["orange",60,1604,19]]},{"poly":[[388,1450],[270,1490],[270,1664],[388,1664]],"nails":[[350,1496]],"items":[["strawberry",330,1604,19]]},{"poly":[[2,1810],[388,1810],[388,1848],[2,1848]],"nails":[[40,1829]],"items":[]},{"poly":[[216,1765],[260,1765],[260,1809],[216,1809]],"nails":[],"items":[["kiwi",238,1787,16]]},{"poly":[[264,1765],[308,1765],[308,1809],[264,1809]],"nails":[],"items":[["lemon",286,1787,16]]},{"poly":[[2,1998],[120,2038],[120,2212],[2,2212]],"nails":[[40,2044]],"items":[["rock",60,2094,17],["grape",60,2168,18]]},{"poly":[[388,1998],[270,2038],[270,2212],[388,2212]],"nails":[[350,2044]],"items":[["rock",330,2094,17],["cherry",330,2168,18]]},{"poly":[[388,2358],[2,2358],[2,2396],[388,2396]],"nails":[[350,2377]],"items":[]},{"poly":[[130,2313],[174,2313],[174,2357],[130,2357]],"nails":[],"items":[["orange",152,2335,16]]},{"poly":[[82,2313],[126,2313],[126,2357],[82,2357]],"nails":[],"items":[["strawberry",104,2335,16]]},{"poly":[[388,2512],[2,2512],[2,2550],[388,2550]],"nails":[[350,2531]],"items":[]},{"poly":[[106,2467],[150,2467],[150,2511],[106,2511]],"nails":[],"items":[["kiwi",128,2489,16]]},{"poly":[[2,2756],[388,2756],[388,2794],[2,2794]],"nails":[[40,2775]],"items":[]},{"poly":[[193,2711],[237,2711],[237,2755],[193,2755]],"nails":[],"items":[["lemon",215,2733,16]]},{"poly":[[240,2711],[284,2711],[284,2755],[240,2755]],"nails":[],"items":[["grape",262,2733,16]]},{"poly":[[287,2711],[331,2711],[331,2755],[287,2755]],"nails":[],"items":[["cherry",309,2733,16]]}],"ledges":[[[0,450],[142,516],[0,516]],[[390,1042],[248,1108],[390,1108]],[[390,1196],[248,1262],[390,1262]],[[0,1744],[142,1810],[0,1810]],[[390,2292],[248,2358],[390,2358]],[[390,2446],[248,2512],[390,2512]],[[0,2690],[142,2756],[0,2756]]],"hints":[]},{"name":"TNT","h":2578,"cuts":13,"blocks":[{"poly":[[81,150],[139,150],[139,300],[81,300]],"nails":[[110,172]],"items":[["orange",110,258,19]]},{"poly":[[151,150],[209,150],[209,300],[151,300]],"nails":[[180,172]],"items":[["strawberry",180,258,19]]},{"poly":[[221,150],[279,150],[279,300],[221,300]],"nails":[[250,172]],"items":[["kiwi",250,258,19]]},{"poly":[[388,416],[2,416],[2,454],[388,454]],"nails":[[350,435]],"items":[]},{"poly":[[130,371],[174,371],[174,415],[130,415]],"nails":[],"items":[["lemon",152,393,16]]},{"poly":[[82,371],[126,371],[126,415],[82,415]],"nails":[],"items":[["grape",104,393,16]]},{"poly":[[6,371],[50,371],[50,415],[6,415]],"nails":[],"items":[["tnt",28,393,17]]},{"poly":[[2,620],[388,620],[388,658],[2,658]],"nails":[[40,639]],"items":[]},{"poly":[[216,575],[260,575],[260,619],[216,619]],"nails":[],"items":[["cherry",238,597,16]]},{"poly":[[264,575],[308,575],[308,619],[264,619]],"nails":[],"items":[["orange",286,597,16]]},{"poly":[[340,575],[384,575],[384,619],[340,619]],"nails":[],"items":[["tnt",362,597,17]]},{"poly":[[388,824],[2,824],[2,862],[388,862]],"nails":[[350,843]],"items":[]},{"poly":[[130,779],[174,779],[174,823],[130,823]],"nails":[],"items":[["strawberry",152,801,16]]},{"poly":[[82,779],[126,779],[126,823],[82,823]],"nails":[],"items":[["kiwi",104,801,16]]},{"poly":[[2,1012],[120,1052],[120,1226],[2,1226]],"nails":[[40,1058]],"items":[["lemon",60,1166,19]]},{"poly":[[388,1012],[270,1052],[270,1226],[388,1226]],"nails":[[350,1058]],"items":[["grape",330,1166,19]]},{"poly":[[2,1372],[388,1372],[388,1410],[2,1410]],"nails":[[40,1391]],"items":[]},{"poly":[[216,1327],[260,1327],[260,1371],[216,1371]],"nails":[],"items":[["cherry",238,1349,16]]},{"poly":[[264,1327],[308,1327],[308,1371],[264,1371]],"nails":[],"items":[["orange",286,1349,16]]},{"poly":[[340,1327],[384,1327],[384,1371],[340,1371]],"nails":[],"items":[["tnt",362,1349,17]]},{"poly":[[388,1576],[2,1576],[2,1614],[388,1614]],"nails":[[350,1595]],"items":[]},{"poly":[[130,1531],[174,1531],[174,1575],[130,1575]],"nails":[],"items":[["strawberry",152,1553,16]]},{"poly":[[82,1531],[126,1531],[126,1575],[82,1575]],"nails":[],"items":[["kiwi",104,1553,16]]},{"poly":[[2,1764],[120,1804],[120,1978],[2,1978]],"nails":[[40,1810]],"items":[["lemon",60,1918,19]]},{"poly":[[388,1804],[270,1844],[270,2018],[388,2018]],"nails":[[350,1850]],"items":[["grape",330,1958,19]]},{"poly":[[2,2164],[388,2164],[388,2202],[2,2202]],"nails":[[40,2183]],"items":[]},{"poly":[[193,2119],[237,2119],[237,2163],[193,2163]],"nails":[],"items":[["cherry",215,2141,16]]},{"poly":[[240,2119],[284,2119],[284,2163],[240,2163]],"nails":[],"items":[["orange",262,2141,16]]},{"poly":[[287,2119],[331,2119],[331,2163],[287,2163]],"nails":[],"items":[["strawberry",309,2141,16]]}],"ledges":[[[390,350],[248,416],[390,416]],[[0,554],[142,620],[0,620]],[[390,758],[248,824],[390,824]],[[0,1306],[142,1372],[0,1372]],[[390,1510],[248,1576],[390,1576]],[[0,2098],[142,2164],[0,2164]]],"hints":[{"at":1,"line":[270,358,270,490],"tip":"Drop the TNT on the floor below!<br><small>A blast breaks every nail in its ring</small>","warn":false}]},{"name":"Chain reaction","h":3244,"cuts":14,"blocks":[{"poly":[[91,150],[149,150],[149,300],[91,300]],"nails":[[120,172]],"items":[["kiwi",120,258,19]]},{"poly":[[161,180],[219,180],[219,330],[161,330]],"nails":[[190,202]],"items":[["lemon",190,288,19]]},{"poly":[[231,210],[289,210],[289,360],[231,360]],"nails":[[260,232]],"items":[["grape",260,318,19]]},{"poly":[[388,476],[2,476],[2,514],[388,514]],"nails":[[350,495]],"items":[]},{"poly":[[130,431],[174,431],[174,475],[130,475]],"nails":[],"items":[["cherry",152,453,16]]},{"poly":[[82,431],[126,431],[126,475],[82,475]],"nails":[],"items":[["orange",104,453,16]]},{"poly":[[6,431],[50,431],[50,475],[6,475]],"nails":[],"items":[["tnt",28,453,17]]},{"poly":[[2,680],[388,680],[388,718],[2,718]],"nails":[[40,699]],"items":[]},{"poly":[[240,635],[284,635],[284,679],[240,679]],"nails":[],"items":[["strawberry",262,657,16]]},{"poly":[[340,635],[384,635],[384,679],[340,679]],"nails":[],"items":[["tnt",362,657,17]]},{"poly":[[388,884],[2,884],[2,922],[388,922]],"nails":[[350,903]],"items":[]},{"poly":[[130,839],[174,839],[174,883],[130,883]],"nails":[],"items":[["kiwi",152,861,16]]},{"poly":[[82,839],[126,839],[126,883],[82,883]],"nails":[],"items":[["lemon",104,861,16]]},{"poly":[[6,839],[50,839],[50,883],[6,883]],"nails":[],"items":[["tnt",28,861,17]]},{"poly":[[2,1088],[388,1088],[388,1126],[2,1126]],"nails":[[40,1107]],"items":[]},{"poly":[[216,1043],[260,1043],[260,1087],[216,1087]],"nails":[],"items":[["grape",238,1065,16]]},{"poly":[[264,1043],[308,1043],[308,1087],[264,1087]],"nails":[],"items":[["cherry",286,1065,16]]},{"poly":[[2,1276],[120,1316],[120,1490],[2,1490]],"nails":[[40,1322]],"items":[["orange",60,1430,19]]},{"poly":[[388,1320],[270,1360],[270,1534],[388,1534]],"nails":[[350,1366]],"items":[["strawberry",330,1474,19]]},{"poly":[[388,1680],[2,1680],[2,1718],[388,1718]],"nails":[[350,1699]],"items":[]},{"poly":[[130,1635],[174,1635],[174,1679],[130,1679]],"nails":[],"items":[["kiwi",152,1657,16]]},{"poly":[[82,1635],[126,1635],[126,1679],[82,1679]],"nails":[],"items":[["lemon",104,1657,16]]},{"poly":[[388,1834],[2,1834],[2,1872],[388,1872]],"nails":[[350,1853]],"items":[]},{"poly":[[106,1789],[150,1789],[150,1833],[106,1833]],"nails":[],"items":[["grape",128,1811,16]]},{"poly":[[2,2022],[120,2062],[120,2236],[2,2236]],"nails":[[40,2068]],"items":[["cherry",60,2176,19]]},{"poly":[[388,2022],[270,2062],[270,2236],[388,2236]],"nails":[[350,2068]],"items":[["orange",330,2176,19]]},{"poly":[[2,2382],[388,2382],[388,2420],[2,2420]],"nails":[[40,2401]],"items":[]},{"poly":[[216,2337],[260,2337],[260,2381],[216,2381]],"nails":[],"items":[["strawberry",238,2359,16]]},{"poly":[[264,2337],[308,2337],[308,2381],[264,2381]],"nails":[],"items":[["kiwi",286,2359,16]]},{"poly":[[340,2337],[384,2337],[384,2381],[340,2381]],"nails":[],"items":[["tnt",362,2359,17]]},{"poly":[[388,2586],[2,2586],[2,2624],[388,2624]],"nails":[[350,2605]],"items":[]},{"poly":[[106,2541],[150,2541],[150,2585],[106,2585]],"nails":[],"items":[["lemon",128,2563,16]]},{"poly":[[2,2830],[388,2830],[388,2868],[2,2868]],"nails":[[40,2849]],"items":[]},{"poly":[[193,2785],[237,2785],[237,2829],[193,2829]],"nails":[],"items":[["grape",215,2807,16]]},{"poly":[[240,2785],[284,2785],[284,2829],[240,2829]],"nails":[],"items":[["cherry",262,2807,16]]},{"poly":[[287,2785],[331,2785],[331,2829],[287,2829]],"nails":[],"items":[["orange",309,2807,16]]}],"ledges":[[[390,410],[248,476],[390,476]],[[0,614],[142,680],[0,680]],[[390,818],[248,884],[390,884]],[[0,1022],[142,1088],[0,1088]],[[390,1614],[248,1680],[390,1680]],[[390,1768],[248,1834],[390,1834]],[[0,2316],[142,2382],[0,2382]],[[390,2520],[248,2586],[390,2586]],[[0,2764],[142,2830],[0,2830]]],"hints":[]},{"name":"Rocks and TNT","h":3116,"cuts":16,"blocks":[{"poly":[[146,150],[204,150],[204,340],[146,340]],"nails":[[175,172]],"items":[["rock",175,220,16],["strawberry",175,296,18]]},{"poly":[[216,150],[274,150],[274,340],[216,340]],"nails":[[245,172]],"items":[["rock",245,220,16],["kiwi",245,296,18]]},{"poly":[[286,150],[344,150],[344,340],[286,340]],"nails":[[315,172]],"items":[["rock",315,220,16],["lemon",315,296,18]]},{"poly":[[2,456],[388,456],[388,494],[2,494]],"nails":[[40,475]],"items":[]},{"poly":[[216,411],[260,411],[260,455],[216,455]],"nails":[],"items":[["grape",238,433,16]]},{"poly":[[264,411],[308,411],[308,455],[264,455]],"nails":[],"items":[["cherry",286,433,16]]},{"poly":[[340,411],[384,411],[384,455],[340,455]],"nails":[],"items":[["tnt",362,433,17]]},{"poly":[[388,660],[2,660],[2,698],[388,698]],"nails":[[350,679]],"items":[]},{"poly":[[130,615],[174,615],[174,659],[130,659]],"nails":[],"items":[["orange",152,637,16]]},{"poly":[[82,615],[126,615],[126,659],[82,659]],"nails":[],"items":[["strawberry",104,637,16]]},{"poly":[[2,848],[120,888],[120,1062],[2,1062]],"nails":[[40,894]],"items":[["rock",60,944,17],["kiwi",60,1018,18]]},{"poly":[[388,888],[270,928],[270,1102],[388,1102]],"nails":[[350,934]],"items":[["rock",330,984,17],["lemon",330,1058,18]]},{"poly":[[2,1248],[388,1248],[388,1286],[2,1286]],"nails":[[40,1267]],"items":[]},{"poly":[[216,1203],[260,1203],[260,1247],[216,1247]],"nails":[],"items":[["grape",238,1225,16]]},{"poly":[[264,1203],[308,1203],[308,1247],[264,1247]],"nails":[],"items":[["cherry",286,1225,16]]},{"poly":[[2,1402],[388,1402],[388,1440],[2,1440]],"nails":[[40,1421]],"items":[]},{"poly":[[216,1357],[260,1357],[260,1401],[216,1401]],"nails":[],"items":[["orange",238,1379,16]]},{"poly":[[264,1357],[308,1357],[308,1401],[264,1401]],"nails":[],"items":[["strawberry",286,1379,16]]},{"poly":[[2,1590],[120,1630],[120,1804],[2,1804]],"nails":[[40,1636]],"items":[["rock",60,1686,17],["kiwi",60,1760,18]]},{"poly":[[388,1590],[270,1630],[270,1804],[388,1804]],"nails":[[350,1636]],"items":[["rock",330,1686,17],["lemon",330,1760,18]]},{"poly":[[388,1950],[2,1950],[2,1988],[388,1988]],"nails":[[350,1969]],"items":[]},{"poly":[[130,1905],[174,1905],[174,1949],[130,1949]],"nails":[],"items":[["grape",152,1927,16]]},{"poly":[[82,1905],[126,1905],[126,1949],[82,1949]],"nails":[],"items":[["cherry",104,1927,16]]},{"poly":[[6,1905],[50,1905],[50,1949],[6,1949]],"nails":[],"items":[["tnt",28,1927,17]]},{"poly":[[2,2154],[388,2154],[388,2192],[2,2192]],"nails":[[40,2173]],"items":[]},{"poly":[[216,2109],[260,2109],[260,2153],[216,2153]],"nails":[],"items":[["orange",238,2131,16]]},{"poly":[[264,2109],[308,2109],[308,2153],[264,2153]],"nails":[],"items":[["strawberry",286,2131,16]]},{"poly":[[2,2342],[120,2382],[120,2556],[2,2556]],"nails":[[40,2388]],"items":[["kiwi",60,2496,19]]},{"poly":[[388,2342],[270,2382],[270,2556],[388,2556]],"nails":[[350,2388]],"items":[["lemon",330,2496,19]]},{"poly":[[388,2702],[2,2702],[2,2740],[388,2740]],"nails":[[350,2721]],"items":[]},{"poly":[[153,2657],[197,2657],[197,2701],[153,2701]],"nails":[],"items":[["grape",175,2679,16]]},{"poly":[[106,2657],[150,2657],[150,2701],[106,2701]],"nails":[],"items":[["cherry",128,2679,16]]},{"poly":[[59,2657],[103,2657],[103,2701],[59,2701]],"nails":[],"items":[["orange",81,2679,16]]}],"ledges":[[[0,390],[142,456],[0,456]],[[390,594],[248,660],[390,660]],[[0,1182],[142,1248],[0,1248]],[[0,1336],[142,1402],[0,1402]],[[390,1884],[248,1950],[390,1950]],[[0,2088],[142,2154],[0,2154]],[[390,2636],[248,2702],[390,2702]]],"hints":[]},{"name":"The big one","h":3358,"cuts":18,"blocks":[{"poly":[[81,150],[139,150],[139,300],[81,300]],"nails":[[110,172]],"items":[["strawberry",110,258,19]]},{"poly":[[151,176],[209,176],[209,326],[151,326]],"nails":[[180,198]],"items":[["kiwi",180,284,19]]},{"poly":[[221,202],[279,202],[279,352],[221,352]],"nails":[[250,224]],"items":[["lemon",250,310,19]]},{"poly":[[291,228],[349,228],[349,378],[291,378]],"nails":[[320,250]],"items":[["grape",320,336,19]]},{"poly":[[2,494],[388,494],[388,532],[2,532]],"nails":[[40,513]],"items":[]},{"poly":[[216,449],[260,449],[260,493],[216,493]],"nails":[],"items":[["cherry",238,471,16]]},{"poly":[[264,449],[308,449],[308,493],[264,493]],"nails":[],"items":[["orange",286,471,16]]},{"poly":[[2,682],[120,722],[120,896],[2,896]],"nails":[[40,728]],"items":[["rock",60,778,17],["strawberry",60,852,18]]},{"poly":[[388,722],[270,762],[270,936],[388,936]],"nails":[[350,768]],"items":[["rock",330,818,17],["kiwi",330,892,18]]},{"poly":[[388,1082],[2,1082],[2,1120],[388,1120]],"nails":[[350,1101]],"items":[]},{"poly":[[130,1037],[174,1037],[174,1081],[130,1081]],"nails":[],"items":[["lemon",152,1059,16]]},{"poly":[[82,1037],[126,1037],[126,1081],[82,1081]],"nails":[],"items":[["grape",104,1059,16]]},{"poly":[[6,1037],[50,1037],[50,1081],[6,1081]],"nails":[],"items":[["tnt",28,1059,17]]},{"poly":[[2,1286],[388,1286],[388,1324],[2,1324]],"nails":[[40,1305]],"items":[]},{"poly":[[240,1241],[284,1241],[284,1285],[240,1285]],"nails":[],"items":[["cherry",262,1263,16]]},{"poly":[[2,1434],[120,1474],[120,1648],[2,1648]],"nails":[[40,1480]],"items":[["orange",60,1588,19]]},{"poly":[[388,1434],[270,1474],[270,1648],[388,1648]],"nails":[[350,1480]],"items":[["strawberry",330,1588,19]]},{"poly":[[388,1794],[2,1794],[2,1832],[388,1832]],"nails":[[350,1813]],"items":[]},{"poly":[[130,1749],[174,1749],[174,1793],[130,1793]],"nails":[],"items":[["kiwi",152,1771,16]]},{"poly":[[82,1749],[126,1749],[126,1793],[82,1793]],"nails":[],"items":[["lemon",104,1771,16]]},{"poly":[[388,1948],[2,1948],[2,1986],[388,1986]],"nails":[[350,1967]],"items":[]},{"poly":[[106,1903],[150,1903],[150,1947],[106,1947]],"nails":[],"items":[["grape",128,1925,16]]},{"poly":[[2,2136],[120,2176],[120,2350],[2,2350]],"nails":[[40,2182]],"items":[["rock",60,2232,17],["cherry",60,2306,18]]},{"poly":[[388,2136],[270,2176],[270,2350],[388,2350]],"nails":[[350,2182]],"items":[["rock",330,2232,17],["orange",330,2306,18]]},{"poly":[[2,2496],[388,2496],[388,2534],[2,2534]],"nails":[[40,2515]],"items":[]},{"poly":[[240,2451],[284,2451],[284,2495],[240,2495]],"nails":[],"items":[["strawberry",262,2473,16]]},{"poly":[[340,2451],[384,2451],[384,2495],[340,2495]],"nails":[],"items":[["tnt",362,2473,17]]},{"poly":[[388,2700],[2,2700],[2,2738],[388,2738]],"nails":[[350,2719]],"items":[]},{"poly":[[130,2655],[174,2655],[174,2699],[130,2699]],"nails":[],"items":[["kiwi",152,2677,16]]},{"poly":[[82,2655],[126,2655],[126,2699],[82,2699]],"nails":[],"items":[["lemon",104,2677,16]]},{"poly":[[2,2944],[388,2944],[388,2982],[2,2982]],"nails":[[40,2963]],"items":[]},{"poly":[[170,2899],[214,2899],[214,2943],[170,2943]],"nails":[],"items":[["grape",192,2921,16]]},{"poly":[[216,2899],[260,2899],[260,2943],[216,2943]],"nails":[],"items":[["cherry",238,2921,16]]},{"poly":[[264,2899],[308,2899],[308,2943],[264,2943]],"nails":[],"items":[["orange",286,2921,16]]},{"poly":[[310,2899],[354,2899],[354,2943],[310,2943]],"nails":[],"items":[["strawberry",332,2921,16]]}],"ledges":[[[0,428],[142,494],[0,494]],[[390,1016],[248,1082],[390,1082]],[[0,1220],[142,1286],[0,1286]],[[390,1728],[248,1794],[390,1794]],[[390,1882],[248,1948],[390,1948]],[[0,2430],[142,2496],[0,2496]],[[390,2634],[248,2700],[390,2700]],[[0,2878],[142,2944],[0,2944]]],"hints":[]}]/*END*/;
+
+// ---------- canvas ----------
+const root = document.getElementById('root');
+const cv = document.getElementById('cv');
+let ctx = cv.getContext('2d');
+let scale = 1, dpr = Math.min(window.devicePixelRatio || 1, 3);
+function fit(){
+  scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+  root.style.transform = `scale(${scale})`;
+  dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const k = Math.min(scale * dpr, 4);
+  cv.width = Math.round(W * k); cv.height = Math.round(H * k);
+  ctx.setTransform(k,0,0,k,0,0);
+  bgCache = null; ceilCache = null;
+}
+window.addEventListener('resize', fit);
+
+// ---------- helpers ----------
+const rnd = (a,b) => a + Math.random()*(b-a);
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+function centroid(vs){
+  let a=0,cx=0,cy=0;
+  for(let i=0;i<vs.length;i++){const p=vs[i],q=vs[(i+1)%vs.length];const c=p.x*q.y-q.x*p.y;a+=c;cx+=(p.x+q.x)*c;cy+=(p.y+q.y)*c;}
+  a*=0.5; return {x:cx/(6*a), y:cy/(6*a), area:Math.abs(a)};
+}
+function inConvex(vs, p){
+  let s=0;
+  for(let i=0;i<vs.length;i++){const a=vs[i],b=vs[(i+1)%vs.length];const c=(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
+    if(Math.abs(c)<1e-9) continue; const sg=Math.sign(c); if(s===0) s=sg; else if(sg!==s) return false;}
+  return true;
+}
+function rot(x,y,a){const c=Math.cos(a),s=Math.sin(a);return {x:x*c-y*s,y:x*s+y*c};}
+function mix(hexes){
+  if(!hexes.length) return [255,160,40];
+  let r=0,g=0,b=0; hexes.forEach(h=>{r+=parseInt(h.slice(1,3),16);g+=parseInt(h.slice(3,5),16);b+=parseInt(h.slice(5,7),16);});
+  return [r/hexes.length,g/hexes.length,b/hexes.length];
+}
+function segDist(p, a, b){ const dx=b.x-a.x, dy=b.y-a.y, l2=dx*dx+dy*dy||1; const t=clamp(((p.x-a.x)*dx+(p.y-a.y)*dy)/l2,0,1); return Math.hypot(p.x-a.x-dx*t, p.y-a.y-dy*t); }
+function V(arr){ return arr.map(p=>({x:p[0],y:p[1]})); }
+
+// ---------- sound (OFF by default, created only when the player turns it on) ----------
+let sndOn = false, ac = null;
+const SND_ON = '<svg viewBox="0 0 24 24"><path d="M4 9 H8 L13 5 V19 L8 15 H4 Z" fill="#fff"/><path d="M16 8.5 Q19 12 16 15.5 M18.5 6 Q23 12 18.5 18" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>';
+const SND_OFF = '<svg viewBox="0 0 24 24"><path d="M4 9 H8 L13 5 V19 L8 15 H4 Z" fill="#fff"/><path d="M16 9 L22 15 M22 9 L16 15" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/></svg>';
+function sfx(kind, k){
+  if (!sndOn || !ac) return;
+  const t = ac.currentTime, g = ac.createGain(); g.connect(ac.destination);
+  const noise = (dur, f, type) => { const b = ac.createBuffer(1, Math.round(ac.sampleRate*dur), ac.sampleRate), d = b.getChannelData(0); for (let i=0;i<d.length;i++) d[i] = (Math.random()*2-1)*(1-i/d.length); const s = ac.createBufferSource(); s.buffer = b; const fl = ac.createBiquadFilter(); fl.type = type; fl.frequency.value = f; s.connect(fl); fl.connect(g); s.start(t); };
+  const tone = (f0, f1, dur, type) => { const o = ac.createOscillator(); o.type = type||'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t+dur); o.connect(g); o.start(t); o.stop(t+dur); };
+  if (kind==='cut'){ g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t+0.12); noise(0.12, 3000, 'highpass'); }
+  else if (kind==='plop'){ const f = 380*Math.pow(1.06, Math.min(k||0, 24)); g.gain.setValueAtTime(0.22, t); g.gain.exponentialRampToValueAtTime(0.001, t+0.18); tone(f, f*1.8, 0.18); }
+  else if (kind==='boom'){ g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t+0.6); noise(0.6, 420, 'lowpass'); tone(120, 40, 0.5, 'triangle'); }
+  else if (kind==='crack'){ g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t+0.08); noise(0.08, 1800, 'bandpass'); }
+  else if (kind==='win'){ [523,659,784,1046].forEach((f,i)=>{ const o=ac.createOscillator(), gg=ac.createGain(); o.frequency.value=f; gg.gain.setValueAtTime(0.0001,t+i*0.09); gg.gain.exponentialRampToValueAtTime(0.2,t+i*0.09+0.02); gg.gain.exponentialRampToValueAtTime(0.001,t+i*0.09+0.3); o.connect(gg); gg.connect(ac.destination); o.start(t+i*0.09); o.stop(t+i*0.09+0.32); }); }
+}
+const sndBtn = document.getElementById('snd');
+sndBtn.innerHTML = SND_OFF;
+sndBtn.onclick = () => { sndOn = !sndOn; sndBtn.innerHTML = sndOn ? SND_ON : SND_OFF; if (sndOn && !ac){ try { ac = new (window.AudioContext||window.webkitAudioContext)(); } catch(e){ sndOn=false; } } };
+
+// ---------- state ----------
+let engine, pieces=[], nails=[], ledges=[], particles=[], pops=[], cracks=[], trail=[];
+let level=0, cuts=0, cutsUsed=0, total=0, delivered=0, state='play', juice=0, juiceTarget=0, juiceCols=[];
+let lastCutT=0, settle=0, now=0, shake=0, bladeSpin=0, bladeA=0, jarBounce=0, hintT=0, wonT=0, pieceId=0, winAt=0;
+let frozen=false, camY=0, camGoal=0, introT=0, heldCache=new Set(), heldTick=0, endReason='', manualT=-99;
+let rockLevel=false;
+let finale=false, slowT=0, slowDone=false, combo=0, maxCombo=0, lastDelT=-9, flashT=0, chainBoom=0, lastBoomT=-9;
+
+function newEngine(){
+  engine = Engine.create({gravity:{x:0,y:1,scale:0.001}});
+  engine.positionIterations = 10; engine.velocityIterations = 8;
+  const fl = V([[-60,FUN_Y-20],[JAR.l,JAR.top-6],[JAR.l,JAR.top+60],[-60,JAR.top+60]]);
+  const fr = V([[W+60,FUN_Y-20],[W+60,JAR.top+60],[JAR.r,JAR.top+60],[JAR.r,JAR.top-6]]);
+  const walls = [
+    Bodies.rectangle(-20, WH/2, 40, WH*2+400, {isStatic:true, friction:0.02}),
+    Bodies.rectangle(W+20, WH/2, 40, WH*2+400, {isStatic:true, friction:0.02}),
+    Body.create({isStatic:true, position:centroid(fl), vertices:fl, friction:0.02}),
+    Body.create({isStatic:true, position:centroid(fr), vertices:fr, friction:0.02}),
+    Bodies.rectangle(JAR.cx, JAR.bot+10, 200, 20, {isStatic:true})
+  ];
+  walls.forEach(w=>w.isWall=true);
+  Composite.add(engine.world, walls);
+  Events.on(engine, 'collisionStart', ev => {
+    for (const pr of ev.pairs){
+      const a=pr.bodyA.parent, b=pr.bodyB.parent;
+      if(!a.piece && !b.piece) continue;
+      const rv = Math.hypot(a.velocity.x-b.velocity.x, a.velocity.y-b.velocity.y);
+      for (const bb of [a,b]){
+        const p = bb.piece; if (!p || p.body.isStatic) continue;
+        if (p.tnt && rv > 2.2 && now - p.freeT > 0.12) p.fuse = Math.min(p.fuse||9e9, now);
+        if (!p.goodies.length && rv > 2.0) p.shatter = true;
+        else if (!p.ball && !p.tnt && p.goodies.length && rv > 2.4 && now - p.freeT > 0.05) p.burst = true;
+      }
+      if (rv > 3.2){
+        const s = pr.collision.supports && pr.collision.supports[0];
+        if (s) { for(let i=0;i<Math.min(8,rv*1.2);i++) shard(s.x,s.y,rnd(-3,3),rnd(-4,-1),0.6); if(rv>6) shake=Math.max(shake,2.5); }
+        [a,b].forEach(bb=>{ if(bb.piece) bb.piece.squash = Math.min(1, rv/10); });
+      }
+    }
+  });
+}
+
+const liveOwn = own => own.filter(i=>!nails[i].dead);
+function makePiece(verts, own, goodies, vel, av){
+  verts = Vertices.clockwiseSort(verts.map(p=>({x:p.x,y:p.y})));
+  const c = centroid(verts);
+  if (c.area < 40) return null;
+  own = liveOwn(own || []);
+  const isStatic = own.length >= 1;
+  const body = Body.create({position:{x:c.x,y:c.y}, vertices:verts, isStatic, friction:0.06, frictionStatic:0.4, restitution:0.15, density:0.0015, slop:0.04});
+  const p = {id:++pieceId, body, goodies:[], squash:0, low:0, seed:Math.random()*1000, own:own.slice(), freeT:now};
+  body.piece = p;
+  goodies.forEach(g => { const l = rot(g.x-body.position.x, g.y-body.position.y, -body.angle); p.goodies.push({type:g.type, r:g.r, lx:l.x, ly:l.y}); });
+  p.tnt = p.goodies.some(g=>g.type==='tnt');
+  if (!isStatic && vel) Body.setVelocity(body, vel);
+  if (!isStatic && av) Body.setAngularVelocity(body, av);
+  // empty slivers are just ice dust
+  if (!isStatic && !p.goodies.length && c.area < 700) p.shatter = true;
+  Composite.add(engine.world, body);
+  pieces.push(p);
+  return p;
+}
+// loose fruit: the ice burst on impact, the fruit rolls on
+function makeBall(g, vel){
+  const r = g.r + 3;
+  const body = Bodies.circle(g.x, g.y, r, {friction:0.05, frictionStatic:0.2, restitution:0.25, density:0.002, frictionAir:0.004, slop:0.04});
+  const p = {id:++pieceId, body, goodies:[{type:g.type, r:g.r, lx:0, ly:0}], squash:0, low:0, seed:Math.random()*1000, own:[], freeT:now, ball:true, tnt:false};
+  body.piece = p;
+  if (vel) Body.setVelocity(body, vel);
+  Body.setAngularVelocity(body, rnd(-0.1,0.1));
+  Composite.add(engine.world, body); pieces.push(p); return p;
+}
+function burstPiece(p){
+  const b = p.body, gw = worldGoodies(p), v = b.velocity; removePiece(p);
+  const bb = b.bounds; sfx('crack');
+  for (let i=0;i<22;i++) shard(rnd(bb.min.x,bb.max.x), rnd(bb.min.y,bb.max.y), rnd(-4,4)+v.x*0.3, rnd(-6,0), 1.1);
+  gw.forEach(g=>makeBall(g, {x:v.x*0.4+rnd(-1.2,1.2), y:Math.min(v.y*0.3, 1)-rnd(0.5,1.5)}));
+}
+function goodieWorld(p, g){ const b=p.body; const r=rot(g.lx,g.ly,b.angle); return {x:b.position.x+r.x, y:b.position.y+r.y}; }
+const hasFruit = p => p.goodies.some(isFruit);
+const hasRock = p => p.goodies.some(g=>g.type==='rock');
+const anchored = p => p.body.isStatic;
+function removePiece(p){ Composite.remove(engine.world, p.body); const i=pieces.indexOf(p); if (i>=0) pieces.splice(i,1); }
+function worldGoodies(p){ return p.goodies.map(g=>({...goodieWorld(p,g), type:g.type, r:g.r})); }
+
+// ---------- level load ----------
+function loadLevel(n){
+  level = Math.max(0, Math.min(LEVELS.length-1, n));
+  try { localStorage.setItem('icecut_v7_level', String(level)); } catch(e){}
+  const L = LEVELS[level];
+  setWorld(L.h);
+  newEngine();
+  pieces=[]; particles=[]; pops=[]; cracks=[]; trail=[]; heldCache=new Set(); endReason='';
+  finale=false; slowT=0; slowDone=false; combo=0; maxCombo=0; flashT=0; chainBoom=0; winAt=0;
+  nails = [];
+  delivered=0; cuts=(qs.get('cuts') ? parseInt(qs.get('cuts'),10) : L.cuts); cutsUsed=0; juice=juiceTarget=0; juiceCols=[];
+  total = 0;
+  L.blocks.forEach(b=>{
+    const own = (b.nails||[]).map(n=>{ nails.push({x:n[0], y:n[1], dead:false}); return nails.length-1; });
+    const gs = (b.items||[]).map(g=>({type:g[0], x:g[1], y:g[2], r:g[3]||20}));
+    total += gs.filter(isFruit).length;
+    makePiece(V(b.poly), own, gs);
+  });
+  ledges = (L.ledges||[]).map(pl=>{ const vs = V(pl); const b = Body.create({isStatic:true, position:centroid(vs), vertices:vs, friction:0.01}); b.ledge = vs; Composite.add(engine.world, b); return b; });
+  rockLevel = pieces.some(hasRock);
+  heldCache = computeHeld();
+  hintT = 0;
+  camGoal = 0; computeCamGoal(true);
+  if (maxCam > 0 && qs.get('nointro') !== '1'){ state='intro'; introT=0; camY=maxCam; }
+  else { state='play'; camY=camGoal; }
+  settle=0; lastCutT=now; wonT=0;
+  document.getElementById('lvl').textContent = 'Level ' + (level+1);
+  hideOverlay(); updateHud(); updateHint();
+}
+
+// ---------- held pieces: loose pieces resting (directly or through a pile) on nailed ice ----------
+function computeHeld(){
+  const adj = new Map();
+  const add=(a,b)=>{ if(!adj.has(a)) adj.set(a,[]); adj.get(a).push(b); };
+  for (const pr of engine.pairs.list){
+    if (!pr.isActive) continue;
+    const a = pr.bodyA.parent.piece, b = pr.bodyB.parent.piece;
+    if (!a || !b) continue;
+    add(a,b); add(b,a);
+  }
+  const held = new Set(), q = pieces.filter(anchored);
+  while (q.length){ const p=q.pop(); for (const o of (adj.get(p)||[])){ if (!anchored(o) && !held.has(o) && o.body.speed < 1.5){ held.add(o); q.push(o); } } }
+  return held;
+}
+const waiting = p => anchored(p) || heldCache.has(p);
+function computeCamGoal(force){
+  let top = Infinity;
+  for (const p of pieces) if (hasFruit(p) && waiting(p)) top = Math.min(top, p.body.bounds.min.y);
+  const desired = (finale || top===Infinity) ? maxCam : clamp(top - 190, 0, maxCam);
+  if (force || Math.abs(desired-camGoal) > 40 || desired===maxCam || desired===0) camGoal = desired;
+}
+// nothing nailed below this loose fruit: it is on its way to the blender
+function freeFall(p){
+  const bb = p.body.bounds;
+  const cx = p.body.position.x;
+  // stubs and wall blocks (narrow, against a wall) have slanted or covered tops: nothing stays on them
+  const catcher = s => { const b = s.body.bounds; return !(b.max.x - b.min.x < 135 && (b.min.x < 8 || b.max.x > 382)); };
+  return !pieces.some(s => anchored(s) && catcher(s) && s.body.bounds.min.y > bb.min.y && s.body.bounds.max.x > cx-6 && s.body.bounds.min.x < cx+6);
+}
+
+// ---------- slicing ----------
+function slicePoly(vs, a, b){
+  const dx=b.x-a.x, dy=b.y-a.y;
+  const side = v => dx*(v.y-a.y) - dy*(v.x-a.x);
+  const L=[], Rr=[], hits=[];
+  for (let i=0;i<vs.length;i++){
+    const v=vs[i], w=vs[(i+1)%vs.length], sv=side(v), sw=side(w);
+    if (sv>=0) L.push(v); if (sv<=0) Rr.push(v);
+    if ((sv>0&&sw<0)||(sv<0&&sw>0)){ const t=sv/(sv-sw); const p={x:v.x+(w.x-v.x)*t, y:v.y+(w.y-v.y)*t}; L.push(p); Rr.push(p); hits.push(p); }
+  }
+  return {L, R:Rr, hits, side};
+}
+function doCut(a, b){
+  const len = Math.hypot(b.x-a.x, b.y-a.y);
+  if (len < 30) return false;
+  const ext = 22/len;
+  let cutAny = false;
+  const nx = -(b.y-a.y)/len, ny = (b.x-a.x)/len;
+  for (const p of pieces.slice()){
+    if (!anchored(p)) continue;               // only nailed ice can be cut (falling ice is too fast)
+    const vs = p.body.vertices.map(v=>({x:v.x,y:v.y}));
+    const s = slicePoly(vs, a, b);
+    if (s.hits.length !== 2) continue;
+    const ts = s.hits.map(h=>((h.x-a.x)*(b.x-a.x)+(h.y-a.y)*(b.y-a.y))/(len*len));
+    if (Math.min(...ts) < -ext || Math.max(...ts) > 1+ext) continue;
+    const cl = centroid(s.L), cr = centroid(s.R);
+    if (cl.area < 40 || cr.area < 40) continue;
+    cutAny = true;
+    const gw = worldGoodies(p);
+    gw.forEach(g=>{ if (isFruit(g) && segDist(g, s.hits[0], s.hits[1]) < g.r){ for(let i=0;i<22;i++) drop(g.x+rnd(-8,8), g.y+rnd(-8,8), FRUIT[g.type].c, false); } });
+    removePiece(p);
+    [[s.L, 1],[s.R, -1]].forEach(([poly, sg])=>{
+      const onSide = q => sg*s.side(q) > 0 || (s.side(q)===0 && sg>0);
+      const gs = gw.filter(onSide);
+      const own = p.own.filter(i=>onSide(nails[i]));
+      let vel = null, av = 0;
+      if (!liveOwn(own).length){ vel = {x:nx*sg*0.6, y:ny*sg*0.6 + 0.3}; av = sg*rnd(0.005,0.015); }
+      const np = makePiece(poly, own, gs, vel, av);
+      if (np) np.flash = 1;
+    });
+    cracks.push({a:s.hits[0], b:s.hits[1], life:0.4, max:0.4});
+    for (let i=0;i<16;i++){ const t=Math.random(); const x=s.hits[0].x+(s.hits[1].x-s.hits[0].x)*t, y=s.hits[0].y+(s.hits[1].y-s.hits[0].y)*t; shard(x,y,rnd(-3,3)+nx*rnd(-2,2),rnd(-5,0)+ny*rnd(-2,2),1); }
+    s.hits.forEach(h=>{ for(let i=0;i<8;i++) shard(h.x,h.y,rnd(-5,5),rnd(-6,1),1.2); spark(h.x,h.y); });
+  }
+  if (cutAny){
+    cuts--; cutsUsed++; lastCutT = now; settle = 0; shake = Math.max(shake, 5); manualT = -99;
+    const mv=document.getElementById('moves'); mv.classList.remove('bump'); void mv.offsetWidth; mv.classList.add('bump');
+    sfx('cut');
+    updateHud(); updateHint();
+  }
+  return cutAny;
+}
+
+// ---------- TNT: a blast breaks every nail inside its ring ----------
+function explode(p){
+  const t = p.goodies.find(g=>g.type==='tnt'); const c = goodieWorld(p, t);
+  const gw = worldGoodies(p).filter(g=>g.type!=='tnt');
+  removePiece(p);
+  // what was frozen with the TNT is released as loose cubes
+  gw.forEach(g=>makeBall(g, {x:rnd(-1.5,1.5), y:-2}));
+  blast(c.x, c.y);
+}
+function blast(x, y){
+  chainBoom = (now-lastBoomT < 1.6) ? chainBoom+1 : 1; lastBoomT = now;
+  shake = Math.max(shake, 14); flashT = 0.25; sfx('boom');
+  for (let i=0;i<26;i++) smoke(x+rnd(-30,30), y+rnd(-30,30));
+  for (let i=0;i<46;i++){ const a=rnd(0,Math.PI*2), s=rnd(4,15); particles.push({k:'drop',x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-3,life:rnd(0.5,1.0),max:1.0,size:rnd(4,9),col:Math.random()<0.5?'#FFB21F':'#FF4D1F'}); }
+  particles.push({k:'blast', x, y, life:0.45, max:0.45, size:BLAST});
+  pops.push({x:clamp(x,90,300), y:y-40, text: chainBoom>1 ? 'CHAIN x'+chainBoom : 'BOOM!', life:1.1, max:1.1, big:true, key:'boom'});
+  nails.forEach(n=>{ if (!n.dead && Math.hypot(n.x-x, n.y-y) < BLAST) { n.dead = true; for(let i=0;i<10;i++) shard(n.x,n.y,rnd(-5,5),rnd(-6,1),1); } });
+  for (const p of pieces.slice()){
+    const b = p.body;
+    const near = Math.hypot(b.position.x-x, b.position.y-y) < BLAST + 40 || inConvex(b.vertices, {x,y});
+    if (anchored(p) && !liveOwn(p.own).length){
+      // lost all its nails: re-create as a loose piece
+      const vs = b.vertices.map(v=>({x:v.x,y:v.y})), gw = worldGoodies(p);
+      removePiece(p); const np = makePiece(vs, [], gw, {x:0,y:0.5}, 0); if (np){ np.flash = 1; if (!np.goodies.length) np.shatter = true; }
+      continue;
+    }
+    if (!near || anchored(p)) continue;
+    if (!p.goodies.length){ p.shatter = true; continue; }
+    if (p.tnt && !p.fuse) p.fuse = now + 0.18;
+    const dx = b.position.x-x, dy = b.position.y-y, d = Math.hypot(dx,dy)||1;
+    Body.setVelocity(b, {x:b.velocity.x + dx/d*2.5, y:b.velocity.y + dy/d*2.5 - 1});
+  }
+}
+function shatterPiece(p){
+  const b = p.body; removePiece(p);
+  const bb = b.bounds; sfx('crack');
+  for (let i=0;i<18;i++) shard(rnd(bb.min.x,bb.max.x), rnd(bb.min.y,bb.max.y), rnd(-4,4), rnd(-5,1), 1);
+}
+
+// ---------- particles ----------
+function shard(x,y,vx,vy,s){ particles.push({k:'shard',x,y,vx,vy,life:rnd(0.5,0.9),max:0.9,size:rnd(3,7)*s,rot:rnd(0,6),vr:rnd(-0.3,0.3),col:Math.random()<0.5?'#FFFFFF':'#BFEFFF'}); }
+function spark(x,y){ particles.push({k:'ring',x,y,life:0.3,max:0.3,size:6}); }
+function drop(x,y,col,big){ const a=rnd(-Math.PI*0.85,-Math.PI*0.15), sp=rnd(4,big?14:9); particles.push({k:'drop',x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rnd(0.6,1.1),max:1.1,size:rnd(3,8),col}); }
+function confetti(x,y,vx,vy){ const cols=['#FFE14D','#FF4D7A','#3DD34A','#FFFFFF','#FF9A1F','#28D7FF']; particles.push({k:'conf',x,y,vx,vy,life:rnd(1.6,2.4),max:2.4,size:rnd(6,11),rot:rnd(0,6),vr:rnd(-0.3,0.3),col:cols[(Math.random()*cols.length)|0]}); }
+function smoke(x,y){ particles.push({k:'smoke',x,y,vx:rnd(-2.5,2.5),vy:rnd(-5,-1.5),life:rnd(0.8,1.4),max:1.4,size:rnd(14,30)}); }
+
+// ---------- delivery ----------
+function deliver(p){
+  removePiece(p);
+  const x = Math.max(JAR.l+30, Math.min(JAR.r-30, p.body.position.x));
+  const sy = JAR.bot - 10 - juice*70;
+  for (let i=0;i<14;i++) shard(x+rnd(-30,30), JAR.top+rnd(0,20), rnd(-4,4), rnd(-7,-2), 1);
+  if (hasRock(p) && (state==='play' || state==='won')){ rockFail(x); return; }
+  if (p.tnt){ shake = Math.max(shake, 8); sfx('boom'); for (let i=0;i<20;i++) smoke(x+rnd(-30,30), JAR.top+rnd(-10,20)); pops.push({x:JAR.cx, y:JAR.top-60, text:'BOOM!', life:1, max:1, big:true, key:'boom'}); }
+  const fr = p.goodies.filter(isFruit), n = fr.length;
+  if (n){
+    fr.forEach(g=>{ const c=FRUIT[g.type].c; juiceCols.push(c); for(let i=0;i<34;i++) drop(x+rnd(-24,24), sy, c, true); for(let i=0;i<10;i++) drop(x+rnd(-20,20), sy, '#FFFFFF', false); });
+    delivered += n; juiceTarget = delivered/total;
+    combo = (now-lastDelT < 0.9 || finale) ? combo+n : n; lastDelT = now; maxCombo = Math.max(maxCombo, combo);
+    if (combo < 3) pops.push({x:x+rnd(-14,14), y:JAR.top-30, text:'+'+n, life:0.9, max:0.9}); else pops = pops.filter(q=>q.text[0]!=='+');
+    if (combo >= 3) pops.push({x:JAR.cx, y:JAR.top-112, text:'COMBO x'+combo, life:1.4, max:1.4, big:true, key:'combo', k:combo});
+    bladeSpin = 1; jarBounce = 1; shake = Math.max(shake, 3 + Math.min(6, combo*0.4));
+    sfx('plop', combo);
+    const ob = document.getElementById('obj'); ob.classList.remove('bump'); void ob.offsetWidth; ob.classList.add('bump');
+    updateHud();
+  } else { jarBounce = Math.max(jarBounce, 0.4); }
+}
+function rockFail(x){
+  state='broke'; endReason='rock';
+  shake = 18; jarBounce = 1; bladeSpin = 1; sfx('boom');
+  for (let i=0;i<30;i++) smoke(x+rnd(-40,40), JAR.top+rnd(-10,40));
+  for (let i=0;i<40;i++) particles.push({k:'shard',x:x+rnd(-40,40),y:JAR.top+rnd(0,60),vx:rnd(-8,8),vy:rnd(-12,-3),life:rnd(0.6,1.2),max:1.2,size:rnd(5,11),rot:rnd(0,6),vr:rnd(-0.3,0.3),col:Math.random()<0.5?'#FFFFFF':'#9AB0C4'});
+  pops.push({x:JAR.cx, y:JAR.top-60, text:'CRACK!', life:1.3, max:1.3, big:true});
+  setTimeout(()=>{ if(state==='broke') showFail(); }, 1100);
+}
+
+// ---------- HUD ----------
+function updateHud(){
+  document.getElementById('movesN').textContent = cuts;
+  document.getElementById('moves').classList.toggle('low', cuts<=1 && state!=='won');
+  document.getElementById('objN').textContent = delivered + '/' + total;
+  document.getElementById('obj').classList.toggle('done', delivered>=total);
+}
+function curHint(){ const L=LEVELS[level]; return (L.hints||[]).find(h=>h.at===cutsUsed); }
+function updateHint(){
+  const h = curHint(), el = document.getElementById('hint');
+  if (!h || state!=='play'){ el.style.display='none'; return; }
+  el.innerHTML = h.tip || 'Swipe to cut!'; el.classList.toggle('warn', !!h.warn);
+  el.style.display = 'block';
+}
+const overlay = document.getElementById('overlay');
+function hideOverlay(){ overlay.classList.remove('show'); overlay.innerHTML=''; }
+function holdersLeft(){
+  const sup = new Set();
+  for (const pr of engine.pairs.list){ if(!pr.isActive) continue; const a=pr.bodyA.parent.piece, b=pr.bodyB.parent.piece; if(!a||!b) continue;
+    if (anchored(a) && heldCache.has(b) && hasFruit(b)) sup.add(a); if (anchored(b) && heldCache.has(a) && hasFruit(a)) sup.add(b); }
+  return pieces.filter(p=>anchored(p) && (hasFruit(p) || sup.has(p))).length;
+}
+function showFail(){
+  if (state!=='broke' && state!=='stuck') endReason = 'cuts';
+  state='fail';
+  const left = total - delivered;
+  let ico='&#129482;', h2, p;
+  if (endReason==='rock'){ ico='&#129704;'; h2='Crack!'; p='A rock fell in the blender'; }
+  else if (endReason==='stuck'){ h2='Stuck!'; p=`${left} fruit can't reach the blender`; }
+  else { const k = holdersLeft(); ico = k<=1 ? '&#128556;' : '&#129482;'; h2 = k<=1 ? 'So close!' : 'Out of cuts';
+    p = k<=1 ? `One more cut and ${left} fruit fall!` : `${k} pieces of ice still hold ${left} fruit`; }
+  overlay.innerHTML = `<div class="card"><div class="ico">${ico}</div><h2 class="txt">${h2}</h2><p>${p}</p><button class="pill big retry" id="retryBtn">Try again</button></div>`;
+  overlay.classList.add('show');
+  document.getElementById('retryBtn').onclick = ()=>loadLevel(level);
+}
+function starsFor(){ return cuts>=2 ? 3 : (cuts>=1 ? 2 : 1); }
+function showWin(){
+  const st = starsFor();
+  const s = [0,1,2].map(i=>`<span class="${i<st?'':'off'}">&#11088;</span>`).join('');
+  overlay.innerHTML = `<div class="card"><div class="stars">${s}</div><h2 class="txt">Level ${level+1} clear!</h2><p>${total} fruit blended${maxCombo>=3?', best combo x'+maxCombo:''}</p><button class="pill big go txt" id="nextBtn" style="-webkit-text-stroke:3px #1C7A24">Next</button></div>`;
+  overlay.classList.add('show');
+  document.getElementById('nextBtn').onclick = ()=>loadLevel((level+1)%LEVELS.length);
+}
+function winBurst(){
+  state='won'; wonT=now; sfx('win'); updateHud();
+  const bn=document.getElementById('banner'); bn.textContent=['JUICY!','AWESOME!','SMOOTH!','PERFECT!'][level%4]; bn.classList.remove('show'); void bn.offsetWidth; bn.classList.add('show');
+  const cy = JAR.top - camY;
+  for(let i=0;i<70;i++){ confetti(-5, camY+rnd(cy-160,cy+40), rnd(4,11), rnd(-16,-8)); confetti(W+5, camY+rnd(cy-160,cy+40), rnd(-11,-4), rnd(-16,-8)); }
+  for(let i=0;i<40;i++){ const a=rnd(0,Math.PI*2), s=rnd(3,10); confetti(JAR.cx, JAR.top, Math.cos(a)*s, Math.sin(a)*s-4); }
+  setTimeout(()=>{ if(state==='won') showWin(); }, 1300);
+}
+
+document.getElementById('restart').onclick = ()=>loadLevel(level);
+document.getElementById('skip').onclick = ()=>loadLevel((level+1)%LEVELS.length);
+document.getElementById('prev').onclick = ()=>loadLevel((level-1+LEVELS.length)%LEVELS.length);
+
+// ---------- input (screen -> world through the camera) ----------
+let dragging=false, dragPts=[];
+function toGame(e){ const r=cv.getBoundingClientRect(); return {x:(e.clientX-r.left)/r.width*W, y:(e.clientY-r.top)/r.height*H + camY}; }
+cv.addEventListener('wheel', e=>{ if (state!=='play') return; camY = camGoal = clamp(camY + e.deltaY, 0, maxCam); manualT = now; e.preventDefault(); }, {passive:false});
+cv.addEventListener('pointerdown', e=>{
+  if (state==='intro'){ introT = Math.max(introT, 99); return; }
+  if(state!=='play') return; dragging=true; const p=toGame(e); dragPts=[p]; trail.push({x:p.x,y:p.y,t:now,start:true}); try{cv.setPointerCapture(e.pointerId);}catch(_){} e.preventDefault(); });
+cv.addEventListener('pointermove', e=>{ if(!dragging) return; const p=toGame(e); dragPts.push(p); trail.push({x:p.x,y:p.y,t:now}); e.preventDefault(); });
+function endDrag(e){ if(!dragging) return; dragging=false; const p=toGame(e); dragPts.push(p); trail.push({x:p.x,y:p.y,t:now});
+  if (state==='play' && cuts>0) doCut(dragPts[0], dragPts[dragPts.length-1]); }
+cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
+document.addEventListener('touchmove', e=>e.preventDefault(), {passive:false});
+
+// ---------- update ----------
+const ease = t => t<0.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2;
+function stepCamera(){
+  if (state==='intro'){
+    introT += 1/60;
+    const HOLD=1.2, PAN=Math.max(1.0, maxCam/1400);
+    if (introT < HOLD) camY = maxCam;
+    else if (introT < HOLD+PAN) camY = maxCam + (camGoal-maxCam)*ease((introT-HOLD)/PAN);
+    else { camY = camGoal; state='play'; lastCutT=now; updateHint(); }
+    return;
+  }
+  if (dragging) return;
+  const d = camGoal - camY;
+  camY += clamp(d*0.07, -24, 24);
+  if (Math.abs(camGoal-camY) < 0.3) camY = camGoal;
+}
+function step(){
+  engine.timing.timeScale = slowT > 0 ? (slowT < 0.4 ? 0.35 + (0.4-slowT)/0.4*0.65 : 0.35) : 1;
+  Engine.update(engine, 1000/60);
+  if (++heldTick % 4 === 0) heldCache = computeHeld();
+  for (const p of pieces.slice()){
+    if (p.fuse && now >= p.fuse && pieces.includes(p)){ explode(p); continue; }
+    if (p.shatter && pieces.includes(p)) shatterPiece(p);
+    else if (p.burst && pieces.includes(p)) burstPiece(p);
+  }
+  // delivery & cleanup
+  for (const p of pieces.slice()){
+    const b=p.body; if (anchored(p)) continue;
+    const c=b.position;
+    let maxY=-1e9; for (const v of b.vertices) if (v.y>maxY) maxY=v.y;
+    if (maxY > JAR.top+18 && c.x > JAR.l-10 && c.x < JAR.r+10){ deliver(p); continue; }
+    if (c.y > base+560 && b.speed < 0.25){ if(++p.low > 40){ deliver(p); continue; } } else p.low=0;
+    if (c.y > WH+100) removePiece(p);
+  }
+  // the final cascade: every fruit left is loose with nothing nailed below it
+  if (state==='play' && !finale && heldTick % 6 === 0){
+    const fr = pieces.filter(hasFruit);
+    if (fr.length >= 2 && fr.every(p=>!anchored(p) && !heldCache.has(p) && freeFall(p))){ finale = true; combo = 0; }
+  }
+  if (finale && !slowDone && pieces.some(p=>hasFruit(p) && p.body.position.y > JAR.top-70)){ slowT = SLOW_LEN; slowDone = true; }
+  if ((state==='play' && now-manualT>2.5) || state==='won') computeCamGoal(false);
+  stepCamera();
+  if (state==='play'){
+    if (delivered >= total && total>0){ if (!winAt) winAt = now + 0.5; if (now >= winAt) winBurst(); }
+    else {
+      const moving = pieces.some(p=>!anchored(p) && (p.body.speed > 0.35 || p.fuse));
+      if (!moving && now-lastCutT>0.8) settle++; else settle=0;
+      const anyWaiting = pieces.some(p=>hasFruit(p) && waiting(p));
+      if (cuts<=0 && (settle>70 || now-lastCutT>9)) showFail();
+      else if (!anyWaiting && settle>150 && delivered<total){ endReason='stuck'; state='stuck'; showFail(); }
+    }
+  }
+}
+function updateFx(dt){
+  for (const q of particles){
+    q.life -= dt;
+    if (q.k==='shard'||q.k==='drop'||q.k==='conf'){ q.x+=q.vx; q.y+=q.vy; q.vy += q.k==='conf'?0.28:0.42; if(q.k==='conf'){q.vx*=0.985;q.vy*=0.985;} q.rot=(q.rot||0)+(q.vr||0); }
+    if (q.k==='smoke'){ q.x+=q.vx; q.y+=q.vy; q.vx*=0.96; q.vy*=0.96; q.size+=0.6; }
+    if (q.k==='drop' && q.y > JAR.bot-8-juice*70 && q.vy>0 && q.x>JAR.l && q.x<JAR.r) q.life=0;
+  }
+  particles = particles.filter(q=>q.life>0);
+  pops.forEach(p=>{p.life-=dt;}); pops=pops.filter(p=>p.life>0);
+  for (const key of ['combo','boom']){ const cs = pops.filter(p=>p.key===key); if (cs.length>1) pops = pops.filter(p=>p.key!==key || p===cs[cs.length-1]); }
+  cracks.forEach(c=>{c.life-=dt;}); cracks=cracks.filter(c=>c.life>0);
+  trail = trail.filter(t=>now-t.t<0.32);
+  pieces.forEach(p=>{ if(p.flash) p.flash=Math.max(0,p.flash-dt*3); if(p.squash) p.squash=Math.max(0,p.squash-dt*4); });
+  juice += (juiceTarget-juice)*Math.min(1,dt*4);
+  bladeSpin = Math.max(0, bladeSpin-dt*0.6); bladeA += dt*(2+bladeSpin*30);
+  jarBounce = Math.max(0, jarBounce-dt*3);
+  shake = Math.max(0, shake-dt*25);
+  flashT = Math.max(0, flashT-dt);
+  if (slowT > 0) slowT = Math.max(0, slowT-dt);
+  hintT += dt;
+}
+
+// ---------- drawing ----------
+// ---------- drawing ----------
+let bgCache=null, ceilCache=null;
+function drawBg(){
+  if (!bgCache){
+    const k = cv.width / W;
+    bgCache = document.createElement('canvas'); bgCache.width=cv.width; bgCache.height=cv.height;
+    const g = bgCache.getContext('2d'); g.setTransform(k,0,0,k,0,0);
+    const gr = g.createLinearGradient(0,0,0,H); gr.addColorStop(0,'#1E6CF0'); gr.addColorStop(0.55,'#3E96FF'); gr.addColorStop(1,'#62B8FF');
+    g.fillStyle=gr; g.fillRect(0,0,W,H);
+    const rg = g.createRadialGradient(195,330,20,195,330,260); rg.addColorStop(0,'rgba(170,230,255,0.45)'); rg.addColorStop(1,'rgba(170,230,255,0)');
+    g.fillStyle=rg; g.fillRect(0,0,W,H);
+  }
+  ctx.drawImage(bgCache, 0, 0, W, H);
+  // parallax snowflakes (scroll at half speed: depth cue while the camera moves)
+  ctx.save(); ctx.strokeStyle='rgba(255,255,255,0.09)'; ctx.lineWidth=3; ctx.lineCap='round';
+  const off = (camY*0.5) % 184;
+  for (let y=150-off-184; y<H+40; y+=92){ const row = Math.round((y+off)/92); for (let x=(Math.abs(row)%2)*46+10; x<W+40; x+=92){ for(let i=0;i<3;i++){ const a=i*Math.PI/3; ctx.beginPath(); ctx.moveTo(x-Math.cos(a)*14,y-Math.sin(a)*14); ctx.lineTo(x+Math.cos(a)*14,y+Math.sin(a)*14); ctx.stroke(); } } }
+  ctx.restore();
+}
+function drawCeiling(){
+  if (!ceilCache){
+    const k = cv.width / W;
+    ceilCache = document.createElement('canvas'); ceilCache.width=cv.width; ceilCache.height=Math.round(130*k);
+    const g = ceilCache.getContext('2d'); g.setTransform(k,0,0,k,0,0);
+    const cg = g.createLinearGradient(0,0,0,112); cg.addColorStop(0,'#1352C9'); cg.addColorStop(1,'#1A63E0');
+    g.fillStyle=cg; g.fillRect(0,0,W,108);
+    g.fillStyle='#E9FBFF';
+    g.beginPath(); g.moveTo(0,100);
+    for (let x=0;x<=W;x+=26){ const h = 8 + ((x*37)%17); g.lineTo(x+6,104); g.lineTo(x+13,104+h); g.lineTo(x+20,104); }
+    g.lineTo(W,100); g.lineTo(W,96); g.lineTo(0,96); g.closePath(); g.fill();
+    g.fillStyle='rgba(255,255,255,0.7)'; g.fillRect(0,96,W,5);
+  }
+  ctx.drawImage(ceilCache, 0, 0, W, 130);
+}
+function polyPath(vs){ ctx.beginPath(); ctx.moveTo(vs[0].x,vs[0].y); for(let i=1;i<vs.length;i++) ctx.lineTo(vs[i].x,vs[i].y); ctx.closePath(); }
+function rr(x,y,w,h,r){ ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x,y,w,h,r) : ctx.rect(x,y,w,h); }
+
+function drawChute(){
+  // funnel chutes (bright orange plastic)
+  const left=[[-10,FUN_Y-20],[JAR.l,JAR.top-6],[JAR.l,WH],[-10,WH]], right=[[W+10,FUN_Y-20],[W+10,WH],[JAR.r,WH],[JAR.r,JAR.top-6]];
+  [left,right].forEach(pts=>{
+    ctx.save(); polyPath(V(pts)); const g=ctx.createLinearGradient(0,FUN_Y,0,WH); g.addColorStop(0,'#FFB020'); g.addColorStop(1,'#FF7A1A'); ctx.fillStyle=g; ctx.fill();
+    ctx.restore();
+    ctx.lineWidth=8; ctx.strokeStyle='#FFE28A'; ctx.lineCap='round'; ctx.beginPath(); ctx.moveTo(pts[0][0],pts[0][1]+3); ctx.lineTo(pts[1][0],pts[1][1]+3); ctx.stroke();
+    ctx.lineWidth=3; ctx.strokeStyle='#C55A00'; ctx.beginPath(); ctx.moveTo(pts[0][0],pts[0][1]+9); ctx.lineTo(pts[1][0],pts[1][1]+9); ctx.stroke();
+  });
+  // dots on chute
+  ctx.fillStyle='rgba(255,255,255,0.22)';
+  for (let i=0;i<5;i++){ const t=(i+0.5)/5; [[-10+(JAR.l+10)*t, FUN_Y-20+(JAR.top-FUN_Y+14)*t],[W+10-(W+10-JAR.r)*t, FUN_Y-20+(JAR.top-FUN_Y+14)*t]].forEach(p=>{ctx.beginPath();ctx.arc(p[0],p[1]+30,5,0,7);ctx.fill();}); }
+}
+function jarPath(){ ctx.beginPath(); ctx.moveTo(JAR.l,JAR.top); ctx.lineTo(JAR.bl,JAR.bot); ctx.quadraticCurveTo(JAR.bl,JAR.bot+6,JAR.bl+8,JAR.bot+6); ctx.lineTo(JAR.br-8,JAR.bot+6); ctx.quadraticCurveTo(JAR.br,JAR.bot+6,JAR.br,JAR.bot); ctx.lineTo(JAR.r,JAR.top); ctx.closePath(); }
+function drawJarBack(){
+  const sq = 1 + Math.sin(jarBounce*Math.PI)*0.04*jarBounce;
+  ctx.save(); ctx.translate(JAR.cx, JAR.bot); ctx.scale(1/sq, sq); ctx.translate(-JAR.cx, -JAR.bot);
+  jarPath(); ctx.fillStyle='rgba(225,248,255,0.55)'; ctx.fill();
+  // liquid
+  ctx.save(); jarPath(); ctx.clip();
+  const lv = JAR.bot + 6 - (8 + juice*76);
+  const wave = (x,y,k)=> y + (Math.sin(x*0.07 + now*6 + k)*(2+bladeSpin*5) + Math.sin(x*0.13 - now*4 + k)*1.5);
+  // layers: each fruit adds a bright band of its own colour (smoothie layers)
+  const n = juiceCols.length, full = 8 + juice*76, base = JAR.bot + 6;
+  if (!n){ ctx.beginPath(); ctx.moveTo(JAR.l-10,WH); for(let x=JAR.l-10;x<=JAR.r+10;x+=6) ctx.lineTo(x, wave(x,lv,0)); ctx.lineTo(JAR.r+10,WH); ctx.closePath(); ctx.fillStyle='rgba(150,215,255,0.5)'; ctx.fill(); }
+  for (let i=n-1;i>=0;i--){
+    const top = base - 8 - full*(i+1)/n + (i===n-1?0:0);
+    ctx.beginPath(); ctx.moveTo(JAR.l-10, WH);
+    for (let x=JAR.l-10; x<=JAR.r+10; x+=6) ctx.lineTo(x, wave(x, i===n-1 ? lv : top, i*1.7));
+    ctx.lineTo(JAR.r+10, WH); ctx.closePath();
+    const c = mix([juiceCols[i]]);
+    const lg=ctx.createLinearGradient(0,top,0,top+full/n+10); lg.addColorStop(0,`rgb(${Math.min(255,c[0]+50)|0},${Math.min(255,c[1]+50)|0},${Math.min(255,c[2]+50)|0})`); lg.addColorStop(1,`rgb(${c[0]|0},${c[1]|0},${c[2]|0})`);
+    ctx.fillStyle = lg; ctx.fill();
+  }
+  // bubbles
+  if (juiceCols.length){ ctx.fillStyle='rgba(255,255,255,0.55)'; for(let i=0;i<7;i++){ const bx=JAR.bl+12+((i*53)%120), by=JAR.bot-((now*40*(1+i%3)+i*37)%Math.max(10,(JAR.bot-lv))); ctx.beginPath(); ctx.arc(bx,by,2+i%3,0,7); ctx.fill(); } }
+  // blades
+  ctx.save(); ctx.translate(JAR.cx, JAR.bot-10); ctx.scale(1,0.35); ctx.rotate(bladeA);
+  ctx.fillStyle='#D7E4F0'; ctx.strokeStyle='#5E7389'; ctx.lineWidth=2;
+  for(let i=0;i<4;i++){ ctx.rotate(Math.PI/2); ctx.beginPath(); ctx.ellipse(18,0,18,5,0,0,7); ctx.fill(); ctx.stroke(); }
+  ctx.restore();
+  ctx.fillStyle='#8DA2B8'; ctx.beginPath(); ctx.arc(JAR.cx, JAR.bot-10, 5, 0, 7); ctx.fill();
+  ctx.restore();
+  ctx.restore();
+}
+function drawJarFront(){
+  const sq = 1 + Math.sin(jarBounce*Math.PI)*0.04*jarBounce;
+  ctx.save(); ctx.translate(JAR.cx, JAR.bot); ctx.scale(1/sq, sq); ctx.translate(-JAR.cx, -JAR.bot);
+  jarPath(); ctx.lineWidth=5; ctx.strokeStyle='rgba(255,255,255,0.95)'; ctx.stroke();
+  ctx.lineWidth=2; ctx.strokeStyle='rgba(40,150,220,0.8)'; ctx.stroke();
+  // glass shine
+  ctx.fillStyle='rgba(255,255,255,0.45)'; ctx.beginPath(); ctx.moveTo(JAR.l+12,JAR.top+8); ctx.lineTo(JAR.l+24,JAR.top+8); ctx.lineTo(JAR.bl+20,JAR.bot-8); ctx.lineTo(JAR.bl+10,JAR.bot-8); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='rgba(255,255,255,0.25)'; ctx.beginPath(); ctx.moveTo(JAR.r-30,JAR.top+10); ctx.lineTo(JAR.r-22,JAR.top+10); ctx.lineTo(JAR.br-18,JAR.bot-14); ctx.lineTo(JAR.br-24,JAR.bot-14); ctx.closePath(); ctx.fill();
+  // rim
+  rr(JAR.l-8, JAR.top-6, JAR.r-JAR.l+16, 12, 6); ctx.fillStyle='#E9FBFF'; ctx.fill(); ctx.lineWidth=2; ctx.strokeStyle='#3AA0E0'; ctx.stroke();
+  ctx.restore();
+  // motor base
+  const bx=JAR.bl-22, by=JAR.bot+4, bw=JAR.br-JAR.bl+44, bh=32;
+  rr(bx,by,bw,bh,12); const bg=ctx.createLinearGradient(0,by,0,by+bh); bg.addColorStop(0,'#FF6A6A'); bg.addColorStop(1,'#E0283D'); ctx.fillStyle=bg; ctx.fill();
+  ctx.lineWidth=3; ctx.strokeStyle='#FFFFFF'; ctx.stroke();
+  ctx.fillStyle='rgba(255,255,255,0.35)'; rr(bx+8,by+4,bw-16,6,3); ctx.fill();
+  ctx.fillStyle='#FFE14D'; ctx.beginPath(); ctx.arc(JAR.cx, by+19, 7, 0, 7); ctx.fill(); ctx.lineWidth=2; ctx.strokeStyle='#B53A00'; ctx.stroke();
+  // rock levels: a "no rocks" sign on the blender
+  if (rockLevel){ const sx=JAR.r+30, sy=JAR.top+40;
+    ctx.save(); ctx.fillStyle='#FFFFFF'; ctx.beginPath(); ctx.arc(sx,sy,24,0,7); ctx.fill();
+    drawRock(sx, sy, 13, 0.3);
+    ctx.lineWidth=5; ctx.strokeStyle='#E8402A'; ctx.beginPath(); ctx.arc(sx,sy,22,0,7); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(sx-15,sy-15); ctx.lineTo(sx+15,sy+15); ctx.stroke(); ctx.restore(); }
+}
+
+function drawLedges(){
+  ledges.forEach(b=>{
+    const l=b.ledge;
+    if (l.post){ rr(l.x-9, l.y, 18, l.post, 6); ctx.fillStyle='#1747B8'; ctx.fill(); }
+    if (l.wall){ // bracket to the side wall
+      const sx = l.wall==='L' ? 0 : W, ex = l.wall==='L' ? l.x+l.w/2-14 : l.x-l.w/2+14;
+      ctx.fillStyle='#1747B8'; ctx.beginPath(); ctx.moveTo(sx, l.y); ctx.lineTo(ex, l.y); ctx.lineTo(sx, l.y+Math.min(70,l.w*0.6)); ctx.closePath(); ctx.fill();
+    }
+    ctx.save(); ctx.translate(l.x,l.y); ctx.rotate(l.a||0);
+    ctx.fillStyle='rgba(10,40,120,0.25)'; rr(-l.w/2+4,-l.h/2+6,l.w,l.h,9); ctx.fill();
+    rr(-l.w/2,-l.h/2,l.w,l.h,9); const g=ctx.createLinearGradient(0,-l.h/2,0,l.h/2); g.addColorStop(0,'#4C8DFF'); g.addColorStop(1,'#1C4FD0'); ctx.fillStyle=g; ctx.fill();
+    ctx.lineWidth=2.5; ctx.strokeStyle='#0E3394'; ctx.stroke();
+    ctx.fillStyle='rgba(255,255,255,0.4)'; rr(-l.w/2+6,-l.h/2+3,l.w-12,5,3); ctx.fill();
+    ctx.restore();
+  });
+}
+function drawBomb(x,y,r,a){
+  ctx.save(); ctx.translate(x,y); ctx.rotate(a);
+  ctx.strokeStyle='#7A5A3A'; ctx.lineWidth=3; ctx.lineCap='round'; ctx.beginPath(); ctx.moveTo(r*0.45,-r*0.75); ctx.quadraticCurveTo(r*0.9,-r*1.25,r*1.15,-r*1.0); ctx.stroke();
+  rr(r*0.15,-r*1.0,r*0.55,r*0.4,3); ctx.fillStyle='#5A6078'; ctx.fill();
+  const g=ctx.createRadialGradient(-r*.35,-r*.35,r*.1,0,0,r); g.addColorStop(0,'#6B7290'); g.addColorStop(1,'#1E2233');
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,r,0,7); ctx.fill(); ctx.lineWidth=2; ctx.strokeStyle='#0D0F18'; ctx.stroke();
+  ctx.fillStyle='rgba(255,255,255,0.45)'; ctx.beginPath(); ctx.ellipse(-r*0.38,-r*0.42,r*0.26,r*0.15,-0.6,0,7); ctx.fill();
+  // skull-ish warning mark
+  ctx.fillStyle='#FF4D5E'; ctx.beginPath(); ctx.arc(0,r*0.12,r*0.32,0,7); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.font=`${Math.round(r*0.62)}px "Lilita One",sans-serif`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('!',0,r*0.16);
+  // spark
+  const t = now*14, s = r*(0.32+0.1*Math.sin(t));
+  ctx.translate(r*1.15,-r*1.0); ctx.rotate(t*0.3); ctx.fillStyle='#FFE14D';
+  ctx.beginPath(); for(let i=0;i<10;i++){ const rr2=i%2?s*0.4:s; const aa=i*Math.PI/5; ctx.lineTo(Math.cos(aa)*rr2,Math.sin(aa)*rr2);} ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function drawFruit(type, x, y, r, a){
+  ctx.save(); ctx.translate(x,y); ctx.rotate(a);
+  const hl = ()=>{ ctx.fillStyle='rgba(255,255,255,0.55)'; ctx.beginPath(); ctx.ellipse(-r*0.35,-r*0.4,r*0.28,r*0.16,-0.6,0,7); ctx.fill(); };
+  if (type==='orange'){
+    const g=ctx.createRadialGradient(-r*.3,-r*.3,r*.1,0,0,r); g.addColorStop(0,'#FFC766'); g.addColorStop(1,'#FF8400');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,r,0,7); ctx.fill(); ctx.lineWidth=2; ctx.strokeStyle='#D96200'; ctx.stroke();
+    ctx.fillStyle='rgba(200,90,0,0.35)'; for(let i=0;i<9;i++){ const aa=i*2.4, d=r*(0.3+0.5*((i*7)%5)/5); ctx.beginPath(); ctx.arc(Math.cos(aa)*d,Math.sin(aa)*d,1.3,0,7); ctx.fill(); }
+    ctx.fillStyle='#3FBF3F'; ctx.beginPath(); ctx.ellipse(r*0.3,-r*0.95,r*0.35,r*0.16,-0.5,0,7); ctx.fill();
+    hl();
+  } else if (type==='lemon'){
+    const g=ctx.createRadialGradient(-r*.3,-r*.3,r*.1,0,0,r*1.2); g.addColorStop(0,'#FFF27A'); g.addColorStop(1,'#FFC400');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.ellipse(0,0,r*1.15,r*0.85,0,0,7); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(r*1.12,0,r*0.18,r*0.14,0,0,7); ctx.ellipse(-r*1.12,0,r*0.18,r*0.14,0,0,7); ctx.fill();
+    ctx.lineWidth=2; ctx.strokeStyle='#D9A300'; ctx.beginPath(); ctx.ellipse(0,0,r*1.15,r*0.85,0,0,7); ctx.stroke(); hl();
+  } else if (type==='strawberry'){
+    const g=ctx.createLinearGradient(0,-r,0,r); g.addColorStop(0,'#FF5A6B'); g.addColorStop(1,'#D3102A');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.moveTo(0,r*1.1); ctx.bezierCurveTo(-r*1.25,r*0.2,-r*1.1,-r*0.95,0,-r*0.75); ctx.bezierCurveTo(r*1.1,-r*0.95,r*1.25,r*0.2,0,r*1.1); ctx.fill();
+    ctx.lineWidth=2; ctx.strokeStyle='#B00C22'; ctx.stroke();
+    ctx.fillStyle='#FFE36E'; [[-0.45,-0.25],[0,-0.35],[0.45,-0.25],[-0.6,0.15],[-0.2,0.08],[0.2,0.08],[0.6,0.15],[-0.3,0.45],[0.3,0.45],[0,0.75]].forEach(([sx,sy])=>{ ctx.beginPath(); ctx.ellipse(sx*r,sy*r,r*0.06,r*0.1,0,0,7); ctx.fill(); });
+    ctx.fillStyle='#2FB84A'; for(let i=0;i<5;i++){ ctx.save(); ctx.translate(0,-r*0.78); ctx.rotate(-1.2+i*0.6); ctx.beginPath(); ctx.ellipse(0,-r*0.25,r*0.14,r*0.32,0,0,7); ctx.fill(); ctx.restore(); }
+    hl();
+  } else if (type==='kiwi'){
+    ctx.fillStyle='#8A5A2B'; ctx.beginPath(); ctx.arc(0,0,r,0,7); ctx.fill();
+    const g=ctx.createRadialGradient(0,0,r*.1,0,0,r*.88); g.addColorStop(0,'#D9FF9E'); g.addColorStop(0.35,'#8EE05A'); g.addColorStop(1,'#4FB82E');
+    ctx.fillStyle=g; ctx.beginPath(); ctx.arc(0,0,r*0.86,0,7); ctx.fill();
+    ctx.fillStyle='#FAFFE8'; ctx.beginPath(); ctx.ellipse(0,0,r*0.28,r*0.2,0,0,7); ctx.fill();
+    ctx.fillStyle='#3A2A12'; for(let i=0;i<14;i++){ const aa=i/14*Math.PI*2, d=r*(0.4+0.12*(i%2)); ctx.beginPath(); ctx.ellipse(Math.cos(aa)*d,Math.sin(aa)*d,r*0.05,r*0.11,aa+Math.PI/2,0,7); ctx.fill(); }
+    hl();
+  } else if (type==='cherry'){
+    ctx.strokeStyle='#2E8B2E'; ctx.lineWidth=2.5; ctx.beginPath(); ctx.moveTo(-r*0.45,0); ctx.quadraticCurveTo(-r*0.3,-r*0.9,r*0.15,-r*1.1); ctx.moveTo(r*0.45,r*0.15); ctx.quadraticCurveTo(r*0.4,-r*0.7,r*0.15,-r*1.1); ctx.stroke();
+    ctx.fillStyle='#3FBF3F'; ctx.beginPath(); ctx.ellipse(r*0.45,-r*1.05,r*0.35,r*0.14,0.3,0,7); ctx.fill();
+    [[-r*0.45,r*0.2],[r*0.45,r*0.35]].forEach(([cx,cy])=>{ const g=ctx.createRadialGradient(cx-r*.15,cy-r*.15,1,cx,cy,r*0.6); g.addColorStop(0,'#FF6B7E'); g.addColorStop(1,'#C40A26'); ctx.fillStyle=g; ctx.beginPath(); ctx.arc(cx,cy,r*0.58,0,7); ctx.fill(); ctx.lineWidth=1.8; ctx.strokeStyle='#9A0820'; ctx.stroke(); ctx.fillStyle='rgba(255,255,255,0.6)'; ctx.beginPath(); ctx.arc(cx-r*0.2,cy-r*0.2,r*0.12,0,7); ctx.fill(); });
+  } else if (type==='grape'){
+    const pts=[[-0.45,-0.45],[0.05,-0.5],[0.5,-0.4],[-0.25,0],[0.27,0.02],[0,0.48]];
+    pts.forEach(([px,py])=>{ const cx=px*r, cy=py*r+r*0.1; const g=ctx.createRadialGradient(cx-r*.1,cy-r*.1,1,cx,cy,r*0.4); g.addColorStop(0,'#C48AF5'); g.addColorStop(1,'#7B2FC2'); ctx.fillStyle=g; ctx.beginPath(); ctx.arc(cx,cy,r*0.36,0,7); ctx.fill(); ctx.lineWidth=1.5; ctx.strokeStyle='#5A1E99'; ctx.stroke(); });
+    ctx.strokeStyle='#2E8B2E'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(0,-r*0.8); ctx.lineTo(r*0.1,-r*1.1); ctx.stroke();
+    ctx.fillStyle='#3FBF3F'; ctx.beginPath(); ctx.ellipse(r*0.35,-r*0.95,r*0.3,r*0.13,0.4,0,7); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawPiece(p){
+  const b=p.body, vs=b.vertices;
+  if (p.ball){ const g=p.goodies[0];
+    ctx.fillStyle='rgba(8,40,130,0.2)'; ctx.beginPath(); ctx.ellipse(b.position.x+3, b.position.y+g.r+2, g.r*0.9, 4, 0, 0, 7); ctx.fill();
+    if (g.type==='rock') drawRock(b.position.x, b.position.y, g.r, b.angle); else drawFruit(g.type, b.position.x, b.position.y, g.r*1.08, b.angle);
+    ctx.strokeStyle='rgba(255,255,255,0.55)'; ctx.lineWidth=2; ctx.beginPath(); ctx.arc(b.position.x, b.position.y, g.r+3, -2.4, -1.2); ctx.stroke();
+    return; }
+  // shadow
+  ctx.save(); ctx.translate(5,8); polyPath(vs); ctx.fillStyle='rgba(8,40,130,0.22)'; ctx.fill(); ctx.restore();
+  // ice back
+  polyPath(vs); ctx.fillStyle='rgba(200,242,255,0.72)'; ctx.fill();
+  if (p.flash){ polyPath(vs); ctx.fillStyle=`rgba(255,255,255,${p.flash*0.7})`; ctx.fill(); }
+  // goodies inside
+  p.goodies.forEach(g=>{ const w=goodieWorld(p,g); if (g.type==='rock') drawRock(w.x, w.y, g.r, b.angle); else if (g.type==='tnt') drawTnt(w.x, w.y, g.r, b.angle, p); else drawFruit(g.type, w.x, w.y, g.r, b.angle); });
+  // frost overlay + highlights (clipped)
+  ctx.save(); polyPath(vs); ctx.clip();
+  const bb=b.bounds; const gr=ctx.createLinearGradient(bb.min.x,bb.min.y,bb.max.x,bb.max.y);
+  gr.addColorStop(0,'rgba(255,255,255,0.26)'); gr.addColorStop(0.5,'rgba(210,245,255,0.06)'); gr.addColorStop(1,'rgba(110,200,245,0.2)');
+  ctx.fillStyle=gr; ctx.fillRect(bb.min.x-5,bb.min.y-5,bb.max.x-bb.min.x+10,bb.max.y-bb.min.y+10);
+  polyPath(vs); ctx.lineWidth=16; ctx.strokeStyle='rgba(255,255,255,0.3)'; ctx.stroke();
+  polyPath(vs); ctx.lineWidth=7; ctx.strokeStyle='rgba(150,225,255,0.5)'; ctx.stroke();
+  ctx.translate(b.position.x,b.position.y); ctx.rotate(b.angle);
+  ctx.fillStyle='rgba(255,255,255,0.2)';
+  const s=p.seed;
+  for (let i=0;i<2;i++){ const off=((s*(i+3))%120)-60; ctx.beginPath(); ctx.moveTo(off-200,200); ctx.lineTo(off-180,200); ctx.lineTo(off+220,-200); ctx.lineTo(off+200,-200); ctx.closePath(); ctx.fill(); }
+  ctx.fillStyle='rgba(255,255,255,0.6)';
+  for (let i=0;i<6;i++){ const bx=((s*(i+1)*7.3)%140)-70, by=((s*(i+2)*5.1)%140)-70; ctx.beginPath(); ctx.arc(bx,by,1.5+(i%3),0,7); ctx.fill(); }
+  // tiny inner cracks
+  ctx.strokeStyle='rgba(255,255,255,0.5)'; ctx.lineWidth=1.2;
+  ctx.beginPath(); const cx0=((s*3.7)%80)-40, cy0=((s*2.9)%80)-40; ctx.moveTo(cx0,cy0); ctx.lineTo(cx0+14,cy0+6); ctx.lineTo(cx0+20,cy0+18); ctx.moveTo(cx0+14,cy0+6); ctx.lineTo(cx0+26,cy0+2); ctx.stroke();
+  ctx.restore();
+  // rim
+  polyPath(vs); ctx.lineJoin='round'; ctx.lineWidth=4.5; ctx.strokeStyle='rgba(120,210,250,0.95)'; ctx.stroke();
+  ctx.lineWidth=2; ctx.strokeStyle='#FFFFFF'; ctx.stroke();
+}
+function drawTrail(){
+  if (trail.length<2) return;
+  if (true){
+    const pts = trail.filter((t,i)=>i===0||Math.hypot(t.x-trail[i-1].x,t.y-trail[i-1].y)>1.5);
+    if (pts.length<2) return;
+    const n=pts.length, Lp=[], Rp=[];
+    for (let i=0;i<n;i++){
+      const a=pts[Math.max(0,i-1)], b=pts[Math.min(n-1,i+1)];
+      let dx=b.x-a.x, dy=b.y-a.y; const d=Math.hypot(dx,dy)||1; dx/=d; dy/=d;
+      const age = Math.max(0, 1-(now-pts[i].t)/0.32);
+      const w = (3 + 11*Math.pow(i/(n-1),0.5)) * (0.45+0.55*age);
+      Lp.push({x:pts[i].x-dy*w, y:pts[i].y+dx*w}); Rp.push({x:pts[i].x+dy*w, y:pts[i].y-dx*w});
+    }
+    const ribbon=()=>{ ctx.beginPath(); ctx.moveTo(Lp[0].x,Lp[0].y); for(const q of Lp) ctx.lineTo(q.x,q.y); for(let i=n-1;i>=0;i--) ctx.lineTo(Rp[i].x,Rp[i].y); ctx.closePath(); };
+    ctx.save(); ctx.shadowColor='rgba(120,225,255,0.95)'; ctx.shadowBlur=18; ctx.fillStyle='rgba(255,255,255,0.97)'; ribbon(); ctx.fill(); const h=pts[n-1]; ctx.beginPath(); ctx.arc(h.x,h.y,Math.hypot(Lp[n-1].x-h.x,Lp[n-1].y-h.y),0,7); ctx.fill(); ctx.restore();
+    return;
+  }
+  const pts = trail;
+  ctx.save(); ctx.lineCap='round'; ctx.lineJoin='round';
+  for (let pass=0; pass<2; pass++){
+    for (let i=1;i<pts.length;i++){
+      if (pts[i].start) continue;
+      const age = (now-pts[i].t)/0.22; const f = Math.max(0,1-age) * (0.35 + 0.65*i/pts.length);
+      ctx.strokeStyle = pass===0 ? `rgba(120,220,255,${0.45*f})` : `rgba(255,255,255,${Math.min(1,f*1.3)})`;
+      ctx.lineWidth = pass===0 ? 26*f+4 : 15*f+1.5;
+      ctx.beginPath(); ctx.moveTo(pts[i-1].x,pts[i-1].y); ctx.lineTo(pts[i].x,pts[i].y); ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function drawHand(x,y,s){
+  ctx.save(); ctx.translate(x,y); ctx.scale(s,s); ctx.rotate(-0.35);
+  ctx.fillStyle='rgba(10,40,120,0.25)'; ctx.beginPath(); ctx.ellipse(6,40,22,10,0,0,7); ctx.fill();
+  ctx.fillStyle='#FFFFFF'; ctx.strokeStyle='#1F4FB8'; ctx.lineWidth=3; ctx.lineJoin='round';
+  ctx.beginPath();
+  ctx.moveTo(-6,0); ctx.quadraticCurveTo(-6,-8,0,-8); ctx.quadraticCurveTo(6,-8,6,0); ctx.lineTo(6,16);
+  ctx.quadraticCurveTo(10,12,14,14); ctx.quadraticCurveTo(18,16,18,20); ctx.quadraticCurveTo(22,18,26,22); ctx.lineTo(26,40);
+  ctx.quadraticCurveTo(26,56,10,58); ctx.lineTo(-2,58); ctx.quadraticCurveTo(-14,56,-18,44); ctx.lineTo(-22,28); ctx.quadraticCurveTo(-24,22,-18,22); ctx.lineTo(-6,30); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+function drawFx(){
+  cracks.forEach(c=>{ const f=c.life/c.max; ctx.save(); ctx.lineCap='round'; ctx.strokeStyle=`rgba(255,255,255,${f})`; ctx.shadowColor='#9FE8FF'; ctx.shadowBlur=14; ctx.lineWidth=2+5*f;
+    ctx.beginPath(); ctx.moveTo(c.a.x,c.a.y);
+    const n=6; for(let i=1;i<n;i++){ const t=i/n; ctx.lineTo(c.a.x+(c.b.x-c.a.x)*t+Math.sin(i*9.1)*3, c.a.y+(c.b.y-c.a.y)*t+Math.cos(i*7.3)*3); } ctx.lineTo(c.b.x,c.b.y); ctx.stroke(); ctx.restore(); });
+  for (const q of particles){
+    if (q.y < camY-60 || q.y > camY+H+60) continue;
+    const f = Math.max(0, q.life/q.max);
+    if (q.k==='shard'){ ctx.save(); ctx.translate(q.x,q.y); ctx.rotate(q.rot); ctx.globalAlpha=Math.min(1,f*1.5); ctx.fillStyle=q.col; ctx.beginPath(); ctx.moveTo(0,-q.size); ctx.lineTo(q.size*0.6,q.size*0.5); ctx.lineTo(-q.size*0.5,q.size*0.4); ctx.closePath(); ctx.fill(); ctx.strokeStyle='rgba(80,180,240,0.8)'; ctx.lineWidth=1; ctx.stroke(); ctx.restore(); }
+    else if (q.k==='drop'){ ctx.fillStyle=q.col; ctx.globalAlpha=Math.min(1,f*1.6); ctx.beginPath(); ctx.ellipse(q.x,q.y,q.size*0.75,q.size,Math.atan2(q.vy,q.vx)+Math.PI/2,0,7); ctx.fill(); ctx.globalAlpha=1; }
+    else if (q.k==='ring'){ const r=4+ (1-f)*10 + f*8; ctx.save(); ctx.translate(q.x,q.y); ctx.rotate((1-f)*1.2); ctx.globalAlpha=f; ctx.fillStyle='#FFFFFF'; ctx.beginPath(); for(let i=0;i<8;i++){ const rr2=i%2?r*0.28:r*1.6; const aa=i*Math.PI/4; ctx.lineTo(Math.cos(aa)*rr2,Math.sin(aa)*rr2);} ctx.closePath(); ctx.fill(); ctx.restore(); ctx.globalAlpha=1; }
+    else if (q.k==='conf'){ ctx.save(); ctx.translate(q.x,q.y); ctx.rotate(q.rot); ctx.globalAlpha=Math.min(1,f*2); ctx.fillStyle=q.col; ctx.fillRect(-q.size/2,-q.size/4,q.size,q.size/2); ctx.restore(); }
+    else if (q.k==='blast'){ ctx.save(); ctx.globalAlpha=f; ctx.strokeStyle='#FFE14D'; ctx.lineWidth=10*f+2; ctx.beginPath(); ctx.arc(q.x,q.y,q.size*(1.05-f*0.6),0,7); ctx.stroke(); ctx.fillStyle=`rgba(255,200,80,${0.35*f})`; ctx.fill(); ctx.restore(); }
+    else if (q.k==='smoke'){ ctx.globalAlpha=Math.min(0.75,f); ctx.fillStyle=f>0.6?'#FFB347':'#5C6075'; ctx.beginPath(); ctx.arc(q.x,q.y,q.size,0,7); ctx.fill(); ctx.globalAlpha=1; }
+  }
+  ctx.globalAlpha=1;
+  pops.forEach(p=>{ const f=p.life/p.max; const s = (f>0.8 ? 0.6+ (1-f)/0.2*0.6 : 1.2)*(p.k?Math.min(1.3,0.95+p.k*0.025):1); ctx.save(); ctx.translate(p.x, p.y-(1-f)*(p.big?30:50)); ctx.scale(s,s); ctx.globalAlpha=Math.min(1,f*2.5);
+    ctx.font=(p.big?'34px':'40px')+' "Lilita One","Arial Rounded MT Bold",sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.lineWidth=8; ctx.strokeStyle='#C2410C'; ctx.lineJoin='round'; ctx.strokeText(p.text,0,0); ctx.fillStyle='#FFE14D'; ctx.fillText(p.text,0,0); ctx.restore(); });
+}
+
+function drawRock(x,y,r,a){
+  ctx.save(); ctx.translate(x,y); ctx.rotate(a);
+  const pts=[[-1,-0.35],[-0.6,-0.9],[0.15,-1],[0.85,-0.6],[1.05,0.15],[0.6,0.85],[-0.25,0.95],[-0.95,0.5]];
+  ctx.beginPath(); pts.forEach(([px,py],i)=>{ i?ctx.lineTo(px*r,py*r):ctx.moveTo(px*r,py*r); }); ctx.closePath();
+  const g=ctx.createRadialGradient(-r*.35,-r*.4,r*.1,0,0,r*1.1); g.addColorStop(0,'#B9C3CF'); g.addColorStop(1,'#59636F');
+  ctx.fillStyle=g; ctx.fill(); ctx.lineWidth=2.5; ctx.strokeStyle='#2E3640'; ctx.lineJoin='round'; ctx.stroke();
+  ctx.strokeStyle='rgba(40,50,60,0.55)'; ctx.lineWidth=2; ctx.beginPath(); ctx.moveTo(-r*0.2,-r*0.5); ctx.lineTo(r*0.1,-r*0.05); ctx.lineTo(-r*0.05,r*0.35); ctx.moveTo(r*0.1,-r*0.05); ctx.lineTo(r*0.5,r*0.1); ctx.stroke();
+  ctx.fillStyle='rgba(255,255,255,0.45)'; ctx.beginPath(); ctx.ellipse(-r*0.45,-r*0.45,r*0.25,r*0.13,-0.6,0,7); ctx.fill();
+  ctx.restore();
+}
+function drawTnt(x,y,r,a,p){
+  // blast ring: every nail inside it breaks when the TNT lands
+  if (p && pieces.includes(p)){ ctx.save(); ctx.setLineDash([9,8]); ctx.lineDashOffset=-now*20; ctx.lineWidth=3; ctx.strokeStyle='rgba(255,80,60,0.75)'; ctx.beginPath(); ctx.arc(x,y,BLAST,0,7); ctx.stroke(); ctx.fillStyle='rgba(255,90,60,0.07)'; ctx.fill(); ctx.restore(); }
+  ctx.save(); ctx.translate(x,y); ctx.rotate(a);
+  const s=r*1.05;
+  ctx.strokeStyle='#7A5A3A'; ctx.lineWidth=3; ctx.lineCap='round'; ctx.beginPath(); ctx.moveTo(0,-s); ctx.quadraticCurveTo(s*0.4,-s*1.5,s*0.8,-s*1.3); ctx.stroke();
+  rr(-s,-s,s*2,s*2,5); const g=ctx.createLinearGradient(0,-s,0,s); g.addColorStop(0,'#FF5A4A'); g.addColorStop(1,'#C81E1E'); ctx.fillStyle=g; ctx.fill(); ctx.lineWidth=2.5; ctx.strokeStyle='#6E0A0A'; ctx.stroke();
+  ctx.fillStyle='#FFE14D'; ctx.fillRect(-s,-s*0.32,s*2,s*0.64);
+  ctx.fillStyle='#6E0A0A'; ctx.font=`${Math.round(s*0.62)}px "Lilita One",sans-serif`; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('TNT',0,s*0.04);
+  const t = now*14, sp = s*(0.3+0.1*Math.sin(t));
+  ctx.translate(s*0.8,-s*1.3); ctx.rotate(t*0.3); ctx.fillStyle='#FFE14D';
+  ctx.beginPath(); for(let i=0;i<10;i++){ const r2=i%2?sp*0.4:sp; const aa=i*Math.PI/5; ctx.lineTo(Math.cos(aa)*r2,Math.sin(aa)*r2);} ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function drawNail(n, idx){
+  if (n.dead){ ctx.fillStyle='rgba(10,40,120,0.35)'; ctx.beginPath(); ctx.arc(n.x,n.y,4,0,7); ctx.fill(); return; }
+  const held = pieces.some(p=>p.own.includes(idx));
+  if (!held){ ctx.fillStyle='rgba(10,40,120,0.35)'; ctx.beginPath(); ctx.arc(n.x,n.y,4,0,7); ctx.fill(); return; }
+  // inside a TNT ring: warn
+  const danger = pieces.some(p=>p.tnt && p.goodies.some(g=>g.type==='tnt' && Math.hypot(goodieWorld(p,g).x-n.x, goodieWorld(p,g).y-n.y) < BLAST));
+  if (danger){ ctx.fillStyle='rgba(255,80,60,0.55)'; ctx.beginPath(); ctx.arc(n.x,n.y,NAIL_R+5+Math.sin(now*8)*1.5,0,7); ctx.fill(); }
+  ctx.fillStyle='rgba(10,40,120,0.3)'; ctx.beginPath(); ctx.arc(n.x+2,n.y+3,NAIL_R+1,0,7); ctx.fill();
+  const g=ctx.createRadialGradient(n.x-2,n.y-2,1,n.x,n.y,NAIL_R+1); g.addColorStop(0,'#FFFFFF'); g.addColorStop(0.4,'#C9D4E0'); g.addColorStop(1,'#6E8299');
+  ctx.fillStyle=g; ctx.beginPath(); ctx.arc(n.x,n.y,NAIL_R+1,0,7); ctx.fill();
+  ctx.lineWidth=1.6; ctx.strokeStyle='#4A5C70'; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(n.x-4,n.y); ctx.lineTo(n.x+4,n.y); ctx.stroke();
+}
+function hintLine(){ const h = curHint(); return (h && state==='play') ? h : null; }
+function drawHint(){
+  const h = hintLine(); if (!h || !h.line) return;
+  const [x1,y1,x2,y2]=h.line;
+  ctx.save(); ctx.setLineDash([10,10]); ctx.lineDashOffset = -hintT*30; ctx.lineWidth=4; ctx.strokeStyle= h.warn ? 'rgba(255,240,120,0.95)' : 'rgba(255,255,255,0.9)'; ctx.lineCap='round';
+  ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); ctx.restore();
+  const cyc = (hintT % 1.8)/1.8; const t = Math.min(1, Math.max(0,(cyc-0.1)/0.6));
+  const e = t<0.5 ? 2*t*t : 1-Math.pow(-2*t+2,2)/2;
+  const hx = x1+(x2-x1)*e, hy = y1+(y2-y1)*e;
+  if (cyc>0.1 && cyc<0.75){ ctx.save(); ctx.lineCap='round'; ctx.strokeStyle='rgba(255,255,255,0.85)'; ctx.lineWidth=10; ctx.beginPath(); ctx.moveTo(x1+(x2-x1)*Math.max(0,e-0.25), y1+(y2-y1)*Math.max(0,e-0.25)); ctx.lineTo(hx,hy); ctx.stroke(); ctx.restore(); }
+  drawHand(hx, hy, cyc>0.08 && cyc<0.75 ? 0.92 : 1);
+}
+function placeHintBox(){
+  const h = hintLine(), el = document.getElementById('hint');
+  if (!h){ if (el.style.display!=='none') el.style.display='none'; return; }
+  if (el.style.display==='none') updateHint();
+  const ly = h.line ? (h.line[1] + h.line[3]) / 2 - camY : 400;
+  const jarOn = JAR.top - camY < H - 60;   // blender on screen: keep the hint off it
+  const ty = h.tipY!=null ? h.tipY : (ly < 520 ? (jarOn ? JAR.top - camY - 125 : 700) : 132);
+  el.style.top = clamp(ty, 120, 730) + 'px';
+}
+// depth rail: where the camera is in the tower, where the fruit still is (display only)
+function drawRail(){
+  if (maxCam <= 0) return;
+  const x=380, y0=128, y1=772, hh=y1-y0, k=hh/WH;
+  ctx.save();
+  rr(x-4, y0, 8, hh, 4); ctx.fillStyle='rgba(10,40,130,0.28)'; ctx.fill();
+  rr(x-6, y0+camY*k, 12, H*k, 6); ctx.fillStyle='rgba(255,255,255,0.35)'; ctx.fill(); ctx.lineWidth=2; ctx.strokeStyle='rgba(255,255,255,0.85)'; ctx.stroke();
+  for (const p of pieces){ for (const g of p.goodies){ const w=goodieWorld(p,g); ctx.fillStyle = isFruit(g) ? FRUIT[g.type].c : (g.type==='tnt' ? '#E8402A' : '#59636F'); ctx.beginPath(); ctx.arc(x, y0+w.y*k, 2.6, 0, 7); ctx.fill(); } }
+  ctx.fillStyle='#E0283D'; rr(x-7, y1-3, 14, 7, 3); ctx.fill(); ctx.fillStyle='rgba(230,250,255,0.9)'; ctx.beginPath(); ctx.moveTo(x-7,y1-14); ctx.lineTo(x+7,y1-14); ctx.lineTo(x+5,y1-3); ctx.lineTo(x-5,y1-3); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function drawDeflectors(){
+  for (const b of ledges){
+    const vs = b.ledge;
+    ctx.save(); ctx.translate(3,6); polyPath(vs); ctx.fillStyle='rgba(10,40,120,0.22)'; ctx.fill(); ctx.restore();
+    polyPath(vs); const g=ctx.createLinearGradient(0,vs[0].y,0,vs[2].y); g.addColorStop(0,'#4C8DFF'); g.addColorStop(1,'#1C4FD0'); ctx.fillStyle=g; ctx.fill();
+    ctx.lineJoin='round'; ctx.lineWidth=2.5; ctx.strokeStyle='#0E3394'; ctx.stroke();
+    ctx.strokeStyle='rgba(255,255,255,0.5)'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(vs[0].x+(vs[0].x<195?3:-3), vs[0].y+5); ctx.lineTo(vs[1].x+(vs[0].x<195?-8:8), vs[1].y-3); ctx.stroke();
+  }
+}
+function drawWorld(cull){
+  drawDeflectors();
+  drawChute();
+  drawJarBack();
+  pieces.forEach(p=>{ const bb=p.body.bounds; if (cull && (bb.max.y < camY-20 || bb.min.y > camY+H+20)) return; drawPiece(p); });
+  nails.forEach((n,i)=>{ if (!cull || (n.y > camY-20 && n.y < camY+H+20)) drawNail(n,i); });
+  drawJarFront();
+}
+function drawSlowmo(){
+  if (slowT <= 0) return;
+  const f = Math.min(1, slowT/0.3, (SLOW_LEN-slowT)/0.15 + 0.0001);
+  ctx.save(); ctx.globalAlpha = 0.5*Math.min(1,f);
+  const g = ctx.createRadialGradient(W/2, H*0.62, H*0.25, W/2, H*0.62, H*0.75); g.addColorStop(0,'rgba(0,0,40,0)'); g.addColorStop(1,'rgba(0,10,60,0.9)');
+  ctx.fillStyle = g; ctx.fillRect(0,0,W,H); ctx.restore();
+}
+// big goal caption over the blender while the intro holds on it (goal readable in 1 s)
+function drawGoalTag(){
+  if (state!=='intro' || introT > 1.35) return;
+  const f = Math.min(1, introT/0.15, (1.35-introT)/0.2);
+  const y = JAR.top - camY - 150;
+  ctx.save(); ctx.globalAlpha=f; ctx.translate(W/2, y); const s=0.85+0.15*Math.min(1,introT/0.2); ctx.scale(s,s);
+  ctx.font='40px "Lilita One","Arial Rounded MT Bold",sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.lineJoin='round';
+  ctx.lineWidth=9; ctx.strokeStyle='#0E3E9E'; ctx.strokeText('Fill the blender!',0,0); ctx.fillStyle='#FFFFFF'; ctx.fillText('Fill the blender!',0,0);
+  ctx.font='22px "Lilita One","Arial Rounded MT Bold",sans-serif'; ctx.lineWidth=6;
+  const sub = rockLevel ? 'All the fruit. No rocks!' : 'Drop all the fruit in it';
+  ctx.strokeText(sub,0,40); ctx.fillStyle='#FFE14D'; ctx.fillText(sub,0,40);
+  ctx.restore();
+}
+// blender off screen: a small blender + bouncing arrows at the bottom says where the fruit must go
+function drawBeacon(){
+  if (state!=='play' && state!=='intro') return;
+  const off = JAR.top - camY - H;
+  if (off < -40) return;
+  const a = clamp((off+40)/80, 0, 1), y = 800 + Math.sin(now*5)*4;
+  ctx.save(); ctx.globalAlpha = a*0.95; ctx.translate(W/2, y);
+  ctx.fillStyle='rgba(10,40,130,0.35)'; rr(-52,-24,104,46,23); ctx.fill();
+  ctx.strokeStyle='#FFFFFF'; ctx.lineWidth=4; ctx.lineCap='round'; ctx.lineJoin='round';
+  [-34,34].forEach(x=>{ ctx.beginPath(); ctx.moveTo(x-8,-6); ctx.lineTo(x,2); ctx.lineTo(x+8,-6); ctx.moveTo(x-8,4); ctx.lineTo(x,12); ctx.lineTo(x+8,4); ctx.stroke(); });
+  ctx.beginPath(); ctx.moveTo(-14,-16); ctx.lineTo(14,-16); ctx.lineTo(11,6); ctx.lineTo(-11,6); ctx.closePath(); ctx.fillStyle='#DFF6FF'; ctx.fill(); ctx.lineWidth=2.5; ctx.strokeStyle='#2A8FD8'; ctx.stroke();
+  ctx.fillStyle='#FF6FA0'; ctx.fillRect(-11.5,-3,23,9);
+  rr(-16,6,32,10,4); ctx.fillStyle='#E0283D'; ctx.fill(); ctx.lineWidth=2; ctx.strokeStyle='#fff'; ctx.stroke();
+  ctx.restore();
+}
+function render(){
+  ctx.save();
+  if (shake>0) ctx.translate(rnd(-shake,shake)*0.6, rnd(-shake,shake)*0.6);
+  drawBg();
+  ctx.save(); ctx.translate(0, -camY);
+  drawWorld(true);
+  drawFx();
+  drawTrail();
+  drawHint();
+  if (fakeHand) drawHand(fakeHand.x, fakeHand.y, 1);
+  ctx.restore();
+  drawSlowmo();
+  if (flashT>0){ ctx.fillStyle=`rgba(255,240,200,${flashT*1.4})`; ctx.fillRect(0,0,W,H); }
+  drawGoalTag();
+  drawCeiling();
+  drawBeacon();
+  drawRail();
+  ctx.restore();
+  placeHintBox();
+}
+// whole tower in one tall image (contact sheet)
+function fullShot(k){
+  k = k || 1;
+  const c = document.createElement('canvas'); c.width = Math.round(W*k); c.height = Math.round(WH*k);
+  const saved = ctx; ctx = c.getContext('2d'); ctx.setTransform(k,0,0,k,0,0);
+  const gr = ctx.createLinearGradient(0,0,0,WH); gr.addColorStop(0,'#1E6CF0'); gr.addColorStop(0.5,'#3E96FF'); gr.addColorStop(1,'#62B8FF');
+  ctx.fillStyle=gr; ctx.fillRect(0,0,W,WH);
+  drawWorld(false);
+  ctx = saved;
+  return c.toDataURL('image/png');
+}
+
+let fakeHand = null;   // shots only: a hand marker at a world position
+// ---------- loop ----------
+let last = performance.now(), acc = 0;
+function frame(t){
+  requestAnimationFrame(frame);
+  let dt = Math.min(0.05, (t-last)/1000); last = t;
+  if (!frozen){
+    now += dt; acc += dt;
+    let n=0; while (acc >= 1/60 && n<3){ step(); acc -= 1/60; n++; } if (n===3) acc=0;
+    updateFx(dt);
+  }
+  try { render(); } catch(err){ console.error(err); }
+}
+
+// ---------- test hooks ----------
+window.G = {
+  get level(){return level+1;}, get state(){return state;}, get cuts(){return cuts;}, get cutsUsed(){return cutsUsed;}, get delivered(){return delivered;}, get total(){return total;},
+  get camY(){return camY;}, get camGoal(){return camGoal;}, get worldH(){return WH;}, get reason(){return endReason;}, get finale(){return finale;}, get maxCombo(){return maxCombo;}, get slow(){return slowT;},
+  get camSettled(){return Math.abs(camY-camGoal)<0.5;},
+  get moving(){return pieces.some(p=>!p.body.isStatic && (p.body.speed>0.15 || Math.abs(p.body.angularVelocity)>0.005));},
+  get pieces(){return pieces.map(p=>({x:Math.round(p.body.position.x),y:Math.round(p.body.position.y),s:p.body.isStatic?1:0,g:p.goodies.map(g=>g.type).join(','),held:heldCache.has(p),
+    b:[Math.round(p.body.bounds.min.x),Math.round(p.body.bounds.min.y),Math.round(p.body.bounds.max.x),Math.round(p.body.bounds.max.y)]}));},
+  // nailed pieces that hold fruit (inside, or resting on them): what a player would aim at
+  get targets(){ const sup = new Set(); for (const pr of engine.pairs.list){ if(!pr.isActive) continue; const a=pr.bodyA.parent.piece, b=pr.bodyB.parent.piece; if(!a||!b) continue;
+      if (anchored(a) && heldCache.has(b) && hasFruit(b)) sup.add(a); if (anchored(b) && heldCache.has(a) && hasFruit(a)) sup.add(b); }
+    return pieces.filter(p=>anchored(p) && (hasFruit(p) || sup.has(p))).map(p=>({b:[p.body.bounds.min.x,p.body.bounds.min.y,p.body.bounds.max.x,p.body.bounds.max.y], fruit:hasFruit(p),
+      nails:liveOwn(p.own).map(i=>[nails[i].x,nails[i].y]), goods:worldGoodies(p).map(g=>[g.type,Math.round(g.x),Math.round(g.y)])})); },
+  get stars(){return starsFor();},
+  get finaleDbg(){ return pieces.filter(hasFruit).map(p=>[Math.round(p.body.position.x),Math.round(p.body.position.y),anchored(p),heldCache.has(p),freeFall(p),+p.body.speed.toFixed(2)]); },
+  load:(n)=>loadLevel(n-1), freeze:(f)=>{frozen=!!f;}, advance:(sec)=>{ for(let i=0;i<Math.round(sec*60);i++){ now+=1/60; step(); updateFx(1/60);} },
+  cut:(x1,y1,x2,y2)=>{ if(state!=='play' || cuts<=0) return false; trail=[{x:x1,y:y1,t:now},{x:x2,y:y2,t:now}]; return doCut({x:x1,y:y1},{x:x2,y:y2}); },
+  skipIntro:()=>{ if(state==='intro') introT=99; }, setCam:(y)=>{ camY=camGoal=y; manualT=now; },
+  hintAt:(t)=>{hintT=t;}, hand:(x,y)=>{ fakeHand = x==null ? null : {x,y}; }, fullShot, levels:0, render:()=>render()
+};
+
+fit();
+let start = parseInt(qs.get('level')||'',10);
+if (!(start>=1)) { try { start = parseInt(localStorage.getItem('icecut_v7_level')||'0',10)+1; } catch(e){ start=1; } }
+G.levels = LEVELS.length;
+loadLevel((start||1)-1);
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

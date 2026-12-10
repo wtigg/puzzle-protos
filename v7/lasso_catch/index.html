@@ -1,0 +1,795 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#5cc23c">
+<title>Lasso Catch v7</title>
+<style>
+  :root { --ink: #16204f; --gold: #ffd23f; --green: #34c759; --blue: #2fb6f0; --red: #ff3b4e; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #5cc23c; overscroll-behavior: none; }
+  body { font-family: "Arial Rounded MT Bold", "Nunito", "Trebuchet MS", system-ui, sans-serif; color: #fff; user-select: none; -webkit-user-select: none; touch-action: none; }
+  #wrap { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  #stage { position: relative; width: 390px; height: 844px; flex: none; transform-origin: center center; overflow: hidden; }
+  canvas { position: absolute; inset: 0; width: 390px; height: 844px; display: block; touch-action: none; }
+  .ui { position: absolute; z-index: 2; }
+  .outline { text-shadow: 0 2px 0 var(--ink), 2px 0 0 var(--ink), -2px 0 0 var(--ink), 0 -2px 0 var(--ink), 2px 2px 0 var(--ink), -2px 2px 0 var(--ink), 2px -2px 0 var(--ink), -2px -2px 0 var(--ink), 0 4px 0 var(--ink); }
+  .rb { pointer-events: auto; width: 58px; height: 58px; border-radius: 50%; border: 4px solid var(--ink); display: flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 6px 0 var(--ink); transition: transform .08s; background: var(--blue); }
+  .rb:active { transform: translateY(4px); box-shadow: 0 2px 0 var(--ink); }
+  .rb svg { width: 30px; height: 30px; }
+  #restart { right: 22px; bottom: 26px; }
+  .ov { position: absolute; inset: 0; z-index: 5; display: none; flex-direction: column; align-items: center; justify-content: flex-start; padding-top: 300px; background: rgba(14, 40, 110, .55); }
+  .ov.show { display: flex; animation: fadein .25s; }
+  @keyframes fadein { from { opacity: 0; } }
+  .ribbon { background: var(--red); border: 4px solid var(--ink); border-radius: 16px; padding: 8px 30px; font-size: 40px; font-weight: 900; transform: rotate(-2deg); box-shadow: 0 7px 0 var(--ink); animation: drop .45s cubic-bezier(.2,1.6,.4,1); }
+  .ribbon.win { background: var(--green); }
+  @keyframes drop { from { transform: translateY(-60px) scale(.6); opacity: 0; } }
+  .sub { font-size: 22px; font-weight: 900; margin: 22px 0 0; text-align: center; line-height: 1.35; }
+  .bigbtn { margin-top: 150px; width: 280px; height: 76px; border-radius: 22px; border: 4px solid var(--ink); background: var(--green); box-shadow: 0 7px 0 var(--ink); color: #fff; font-family: inherit; font-size: 32px; font-weight: 900; cursor: pointer; }
+  .bigbtn:active { transform: translateY(5px); box-shadow: 0 2px 0 var(--ink); }
+  .bigbtn.retry { background: var(--blue); }
+</style>
+</head>
+<body>
+<div id="wrap"><div id="stage">
+  <canvas id="cv"></canvas>
+  <div class="ui rb" id="restart" role="button" aria-label="Restart"><svg viewBox="0 0 36 36"><path d="M28 18 a10 10 0 1 1 -3 -7.1" fill="none" stroke="#16204f" stroke-width="5" stroke-linecap="round"/><path d="M27 3 L27 12 L18 12" fill="none" stroke="#16204f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div class="ov" id="failOv">
+    <div class="ribbon outline">Out of rope!</div>
+    <div class="sub outline" id="failSub">So close!</div>
+    <button class="bigbtn retry outline" id="retryBtn">Try again</button>
+  </div>
+  <div class="ov" id="winOv">
+    <div class="ribbon win outline" id="winTxt">Great catch!</div>
+    <div class="sub outline" id="winSub">Level complete</div>
+    <button class="bigbtn outline" id="nextBtn">Next</button>
+  </div>
+</div></div>
+<script>
+'use strict';
+const W = 390, H = 844, TAU = Math.PI * 2;
+const POND = { x: 16, y: 164, w: 358, h: 576, r: 54 };
+const INK = '#16204f';
+const stage = document.getElementById('stage'), cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const QS = new URLSearchParams(location.search);
+// ---------- utils ----------
+function rng(seed) { return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+const easeIn = t => t * t;
+const backOut = t => { const c = 1.9; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+function inPoly(x, y, P) { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
+function area(P) { let s = 0; for (let i = 0, j = P.length - 1; i < P.length; j = i++) s += (P[j][0] + P[i][0]) * (P[j][1] - P[i][1]); return Math.abs(s / 2); }
+function centroid(P) { let x = 0, y = 0; P.forEach(p => { x += p[0]; y += p[1]; }); return [x / P.length, y / P.length]; }
+
+// ---------- paths (pure functions of game time => deterministic) ----------
+const orbit = (cx, cy, r, w, ph, ry) => ({ k: 'orbit', cx, cy, rx: r, ry: ry || r, w, ph });
+const line = (ax, ay, bx, by, w, ph) => ({ k: 'line', ax, ay, bx, by, w, ph });
+const still = (x, y) => ({ k: 'still', x, y });
+// gather: swim from A to B (starts after `d` s, takes `u` s), then circle slowly around B and stay there
+const gather = (ax, ay, bx, by, d, u, ph) => ({ k: 'gather', ax, ay, bx, by, d, u, ph: ph || 0 });
+function pathPos(p, t) {
+  if (p.k === 'orbit') { const a = p.ph + p.w * t; return [p.cx + p.rx * Math.cos(a), p.cy + p.ry * Math.sin(a)]; }
+  if (p.k === 'gather') { const s = clamp((t - p.d) / p.u, 0, 1), e = s * s * (3 - 2 * s), w = 3 * e; return [lerp(p.ax, p.bx, e) + w * Math.cos(p.ph + 0.25 * t), lerp(p.ay, p.by, e) + w * Math.sin(p.ph + 0.25 * t)]; }
+  if (p.k === 'line') { const s = 0.5 - 0.5 * Math.cos(p.ph + p.w * t); return [lerp(p.ax, p.bx, s), lerp(p.ay, p.by, s)]; }
+  return [p.x + 3 * Math.sin(t * 0.7), p.y + 3 * Math.cos(t * 0.5)];
+}
+function pathHead(p, t) {
+  let a = pathPos(p, t - 0.1), b = pathPos(p, t + 0.1), dx = b[0] - a[0], dy = b[1] - a[1];
+  if (dx * dx + dy * dy < 0.05) { a = pathPos(p, t); b = pathPos(p, t + 1.4); dx = b[0] - a[0]; dy = b[1] - a[1]; }
+  return Math.atan2(dy, dx);
+}
+const TYPES = {
+  O: { body: '#ff8a1f', fin: '#ff5a1a', stripe: '#fff1cf' },
+  Y: { body: '#ffd83a', fin: '#ffae00', stripe: null },
+  P: { body: '#ff5fa8', fin: '#e8357f', stripe: null, spots: '#ffc1dc' },
+  G: { body: '#8fe23e', fin: '#45b51d', stripe: null, spots: '#d6ff9e' },
+};
+
+// ---------- content ----------
+// S(type, count, path, spread): a school keeps its formation and swims along its path.
+// PF(path): a puffer. Touch it or loop it and the rope pops (rope lost).
+// rope: rope budget in px (1 m = 50 px). goal: fish to catch. sol: the intended loops (schools caught together, optional time to wait for).
+const S = (type, n, path, spread) => ({ type, n, path, spread: spread || (12 + n * 3.4) });
+const PF = path => ({ k: 'puffer', path, r: 17 });
+const LONE = (type, x, y) => S(type, 1, orbit(x, y, 5, 0.3, x * 0.07), 1);
+const M = 50;
+const LEVELS = [
+  // No text tips: the hand shows the gesture on L1 and L4, everything else reads from the picture.
+  // 1 one school, rope to spare, an empty loop gives the rope back (soft): cannot be lost
+  { name: 'Draw a loop', rope: 1100, goal: 8, hand: true, soft: true,
+    schools: [S('O', 8, orbit(195, 450, 26, .22, 0, 20), 34)], hazards: [], sol: [{ s: [0] }] },
+  // 2 the rope bar: the tight school is cheap, the loners are expensive
+  { name: 'Short rope', rope: 420, goal: 9,
+    schools: [S('Y', 9, orbit(160, 400, 5, .2, 0), 36), LONE('O', 300, 250), LONE('O', 290, 620), LONE('Y', 90, 640), LONE('O', 80, 240)], hazards: [], sol: [{ s: [0] }] },
+  // 3 choose the crowds: two tight schools beat the loose one
+  { name: 'Pick the crowd', rope: 650, goal: 14,
+    schools: [S('O', 8, orbit(115, 300, 5, .2, 0), 34), S('P', 7, orbit(280, 600, 5, -.2, 1), 32), S('Y', 6, orbit(260, 330, 5, .15, 2), 72), LONE('O', 90, 640)], hazards: [], sol: [{ s: [0] }, { s: [1] }] },
+  // 4 puffer intro: it rests between two schools. One net around both would wrap the puffer (red preview): loop them one by one
+  { name: 'Puffer', rope: 600, goal: 10, hand: true,
+    schools: [S('G', 5, orbit(105, 430, 4, .18, 0), 26), S('G', 5, orbit(285, 430, 4, .18, 0), 26)], hazards: [PF(still(195, 430))], sol: [{ s: [0] }, { s: [1] }] },
+  // 5 two schools close together: one loop is cheaper than two
+  { name: 'Two in one', rope: 535, goal: 14,
+    schools: [S('O', 7, orbit(135, 380, 5, .2, 0), 30), S('Y', 7, orbit(250, 400, 5, .2, 0), 30), LONE('P', 300, 640), LONE('P', 90, 620)], hazards: [PF(still(195, 600))], sol: [{ s: [0, 1] }] },
+  // 6 swimming school intro: it swims up to the other one and stays there
+  { name: 'Swimmers', rope: 560, goal: 16,
+    schools: [S('O', 8, orbit(130, 330, 5, .2, 0), 34), S('Y', 8, gather(300, 650, 222, 352, 0.6, 4.2, 1), 34), LONE('G', 320, 230), LONE('G', 70, 650)], hazards: [], sol: [{ s: [0, 1], at: 5 }] },
+  // 7 puffer sits between two schools: one loop around both pops, loop them one by one
+  { name: 'In the middle', rope: 640, goal: 14,
+    schools: [S('P', 7, orbit(112, 420, 5, .2, 0), 30), S('G', 7, orbit(278, 420, 5, -.2, 1), 30), S('Y', 4, orbit(195, 600, 5, .2, 2), 50), LONE('O', 195, 240)], hazards: [PF(still(195, 420))], sol: [{ s: [0] }, { s: [1] }] },
+  // 8 two schools swim to the puffer and settle just above it: one loop above the puffer
+  { name: 'Meet up', rope: 545, goal: 16,
+    schools: [S('G', 8, gather(80, 240, 150, 420, 0.5, 4, 0), 34), S('P', 8, gather(310, 690, 245, 420, 0.5, 4.4, 2), 34), S('Y', 5, orbit(110, 640, 5, .2, 2), 60)], hazards: [PF(still(198, 548))], sol: [{ s: [0, 1], at: 5.2 }] },
+  // 9 crowded pond: pick the right schools, avoid two puffers
+  { name: 'Crowded pond', rope: 840, goal: 20,
+    schools: [S('O', 8, orbit(105, 280, 5, .2, 0), 34), S('Y', 7, orbit(210, 300, 5, -.2, 1), 32), S('P', 6, orbit(300, 470, 5, .2, 2), 30), S('G', 6, orbit(110, 560, 5, -.2, 3), 66), S('O', 5, orbit(250, 650, 5, .2, 4), 30), LONE('Y', 330, 230), LONE('P', 60, 420)],
+    hazards: [PF(still(170, 410)), PF(still(262, 575))], sol: [{ s: [0, 1] }, { s: [2] }] },
+  // 10 the big one: four schools swim in from the corners and pack in the middle, a puffer rests below: one giant loop above it
+  { name: 'The big one', rope: 720, goal: 24,
+    schools: [S('O', 7, gather(88, 258, 152, 408, 0.4, 4.4, 0), 30), S('Y', 7, gather(302, 258, 238, 408, 0.6, 4.4, 1.5), 30), S('P', 7, gather(88, 668, 152, 496, 0.8, 4.4, 3), 30), S('G', 7, gather(302, 668, 238, 496, 1.0, 4.4, 4.5), 30)],
+    hazards: [PF(still(195, 600))], sol: [{ s: [0, 1, 2, 3], at: 6 }] },
+];
+
+// ---------- geometry ----------
+function hull(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [], up = [];
+  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
+  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+function perim(P, closed) { let s = 0; for (let i = 1; i < P.length; i++) s += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); if (closed && P.length > 1) s += Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]); return s; }
+function segDist(px, py, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy || 1; const t = clamp(((px - a[0]) * dx + (py - a[1]) * dy) / l, 0, 1); return Math.hypot(px - a[0] - t * dx, py - a[1] - t * dy); }
+function polyDist(px, py, P) { let m = 1e9; for (let i = 0; i < P.length; i++) m = Math.min(m, segDist(px, py, P[i], P[(i + 1) % P.length])); return m; }
+// loop around a set of points: convex hull of discs of radius pad, resampled every `step` px, starting at the top, clockwise
+function loopAround(points, pad, step) {
+  const disc = [];
+  points.forEach(p => { for (let k = 0; k < 20; k++) { const a = k / 20 * TAU; disc.push([p[0] + Math.cos(a) * pad, p[1] + Math.sin(a) * pad]); } });
+  let hl = hull(disc);
+  let top = 0; hl.forEach((p, i) => { if (p[1] < hl[top][1]) top = i; });
+  hl = hl.slice(top).concat(hl.slice(0, top));
+  const out = [hl[0]]; const n = hl.length;
+  for (let i = 0; i < n; i++) { const a = hl[i], b = hl[(i + 1) % n], d = Math.hypot(b[0] - a[0], b[1] - a[1]); const k = Math.max(1, Math.round(d / step)); for (let j = 1; j <= k; j++) out.push([lerp(a[0], b[0], j / k), lerp(a[1], b[1], j / k)]); }
+  return out;   // last point == first point (closed)
+}
+
+// ---------- state ----------
+let li = 0, L, fishes, hazards, gt, used, cnt, got, caught;
+let drawing = false, pts = [], plen = 0, ptrId = null;
+let rings = [], flash = 0, snapFx = null, net = null, popFx = null, fadeFx = null, slackFx = null, flights = [], pops = [], parts = [], shake = 0, lock = 0;
+let state = 'play', endT = 0, tipOn = true, handOn = false, ft = 0, speedK = 1, slow = 0, frozen = false;
+let comboT = 0, comboBump = 0, barBump = 0, pillBump = 0, bucketBump = 0, combo = 0, comboN = 0, loopsDone = 0;
+// No-skill pass: the net is never your shaky line. The fish you circle are wrapped by a smooth net
+// (convex hull of the fish, NETPAD px margin) and the rope cost is that net's length. Same choice = same cost.
+const NETPAD = 20;
+const MINLOOP = Math.ceil(TAU * NETPAD) + 2;   // less rope than one fish's net: the level is lost
+
+function buildLevel(i) {
+  li = clamp(i, 0, LEVELS.length - 1); L = LEVELS[li];
+  const r = rng(1000 + li * 97);
+  fishes = []; let id = 0;
+  L.schools.forEach((sc, si) => {
+    const offs = [];
+    for (let k = 0; k < sc.n; k++) {
+      let best = null;
+      for (let tries = 0; tries < 80; tries++) {
+        const a = r() * TAU, d = sc.n === 1 ? 0 : Math.sqrt(r()) * sc.spread, p = [Math.cos(a) * d, Math.sin(a) * d * 0.85];
+        const md = offs.reduce((m, o) => Math.min(m, Math.hypot(o[0] - p[0], o[1] - p[1])), 99);
+        if (!best || md > best.md) best = { p, md };
+        if (md > 27) break;
+      }
+      offs.push(best.p);
+      fishes.push({ id: id++, s: si, type: sc.type, ox: best.p[0], oy: best.p[1], ph: r() * TAU, sz: 1.0 + r() * 0.12 });
+    }
+  });
+  hazards = L.hazards.map(h => ({ ...h, puff: 0 }));
+  gt = 0; used = 0; cnt = 0; got = 0; caught = new Set();
+  drawing = false; pts = []; plen = 0; net = popFx = fadeFx = slackFx = snapFx = null; rings = []; flash = 0; flights = []; pops = []; parts = []; shake = 0; lock = 0;
+  state = 'play'; endT = 0; tipOn = !!L.tip; handOn = !!L.hand; slow = 0; combo = 0; comboN = 0; loopsDone = 0; comboT = 0;
+  document.getElementById('winOv').classList.remove('show');
+  document.getElementById('failOv').classList.remove('show');
+  try { const u = new URL(location.href); u.searchParams.set('level', li + 1); history.replaceState(null, '', u); } catch (e) {}
+}
+const ropeLeft = () => Math.max(0, L.rope - used);
+function fishPos(f, t) { const sc = L.schools[f.s], c = pathPos(sc.path, t); return [c[0] + f.ox + 3 * Math.sin(t * 1.1 + f.ph), c[1] + f.oy + 3 * Math.cos(t * 0.9 + f.ph * 1.3)]; }
+function fishHead(f, t) { return pathHead(L.schools[f.s].path, t) + 0.18 * Math.sin(t * 1.7 + f.ph); }
+function hzPos(h, t) { return pathPos(h.path, t); }
+
+// ---------- layout ----------
+const BAR = { x: 44, y: 116, w: 324, h: 26 };          // rope bar, under the HUD
+const PILL = { x: 195, y: 74 };                       // objective pill
+const BUCKET = { x: 195, y: 792 };
+
+// ---------- sizing ----------
+let K = 1;
+function fit() {
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  stage.style.transform = 'scale(' + s + ')';
+  K = Math.min(window.devicePixelRatio || 1, 3) * s;
+  cv.width = Math.round(W * K); cv.height = Math.round(H * K);
+  bgCache = null;
+}
+addEventListener('resize', fit);
+// ---------- background (cached) ----------
+let bgCache = null;
+function pondPath(c) { c.beginPath(); c.roundRect(POND.x, POND.y, POND.w, POND.h, POND.r); }
+function buildBg() {
+  const b = document.createElement('canvas'); b.width = cv.width; b.height = cv.height;
+  const c = b.getContext('2d'); c.setTransform(K, 0, 0, K, 0, 0);
+  let g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#72d64a'); g.addColorStop(1, '#4fba36');
+  c.fillStyle = g; c.fillRect(0, 0, W, H);
+  const r = rng(7);
+  for (let i = 0; i < 140; i++) {
+    const x = r() * W, y = r() * H;
+    if (x > POND.x - 6 && x < POND.x + POND.w + 6 && y > POND.y - 6 && y < POND.y + POND.h + 6) continue;
+    c.strokeStyle = r() < .5 ? '#46a52e' : '#8be862'; c.lineWidth = 2; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(x - 3, y - 4); c.lineTo(x, y + 2); c.lineTo(x + 3, y - 4); c.stroke();
+  }
+  for (let i = 0; i < 18; i++) {
+    const x = 14 + r() * (W - 28), y = r() * H;
+    if (x > POND.x - 10 && x < POND.x + POND.w + 10 && y > POND.y - 10 && y < POND.y + POND.h + 10) continue;
+    if (y < 150 && y > 40) continue;
+    c.fillStyle = ['#ff7fb5', '#ffe14d', '#ffffff'][i % 3];
+    for (let k = 0; k < 5; k++) { const a = k / 5 * TAU; c.beginPath(); c.arc(x + Math.cos(a) * 3.2, y + Math.sin(a) * 3.2, 2.4, 0, TAU); c.fill(); }
+    c.fillStyle = '#ffae00'; c.beginPath(); c.arc(x, y, 2, 0, TAU); c.fill();
+  }
+  // sand rim
+  c.save(); c.shadowColor = 'rgba(20,80,20,.35)'; c.shadowOffsetY = 5; c.shadowBlur = 0;
+  c.fillStyle = '#ffd98a'; c.beginPath(); c.roundRect(POND.x - 9, POND.y - 9, POND.w + 18, POND.h + 18, POND.r + 9); c.fill(); c.restore();
+  c.strokeStyle = '#e9b55a'; c.lineWidth = 2; c.beginPath(); c.roundRect(POND.x - 9, POND.y - 9, POND.w + 18, POND.h + 18, POND.r + 9); c.stroke();
+  // pebbles
+  for (let i = 0; i < 36; i++) {
+    const tt = r(), side = Math.floor(r() * 4); let x, y;
+    if (side === 0) { x = POND.x + 40 + tt * (POND.w - 80); y = POND.y - 5; } else if (side === 1) { x = POND.x + 40 + tt * (POND.w - 80); y = POND.y + POND.h + 5; }
+    else if (side === 2) { x = POND.x - 5; y = POND.y + 40 + tt * (POND.h - 80); } else { x = POND.x + POND.w + 5; y = POND.y + 40 + tt * (POND.h - 80); }
+    c.fillStyle = r() < .5 ? '#f3c46b' : '#fbe6b0'; c.beginPath(); c.ellipse(x, y, 3 + r() * 2, 2 + r() * 1.5, r() * 3, 0, TAU); c.fill();
+  }
+  // water
+  c.save(); pondPath(c); c.clip();
+  g = c.createLinearGradient(0, POND.y, 0, POND.y + POND.h); g.addColorStop(0, '#46dcf2'); g.addColorStop(.5, '#26c2ec'); g.addColorStop(1, '#16a6e2');
+  c.fillStyle = g; c.fillRect(POND.x, POND.y, POND.w, POND.h);
+  // deeper centre
+  const rg = c.createRadialGradient(195, 450, 40, 195, 450, 300); rg.addColorStop(0, 'rgba(10,120,210,.18)'); rg.addColorStop(1, 'rgba(10,120,210,0)');
+  c.fillStyle = rg; c.fillRect(POND.x, POND.y, POND.w, POND.h);
+  // edge shade
+  c.lineWidth = 16; c.strokeStyle = 'rgba(8,110,170,.22)'; pondPath(c); c.stroke();
+  // sand bottom blobs
+  for (let i = 0; i < 9; i++) { c.fillStyle = 'rgba(255,240,170,.10)'; c.beginPath(); c.ellipse(POND.x + r() * POND.w, POND.y + r() * POND.h, 30 + r() * 40, 16 + r() * 20, r() * 3, 0, TAU); c.fill(); }
+  c.restore();
+  // lily pads (corners)
+  [[44, 194, 22, .6], [70, 186, 13, 2.2], [346, 206, 20, 3.6], [42, 708, 20, 5.2], [348, 712, 24, 1.0], [320, 724, 12, 4]].forEach(([x, y, rr, a]) => {
+    c.fillStyle = 'rgba(0,70,120,.2)'; c.beginPath(); c.arc(x + 2, y + 4, rr, 0, TAU); c.fill();
+    c.fillStyle = '#4cc23a'; c.strokeStyle = '#2f8f25'; c.lineWidth = 2;
+    c.beginPath(); c.moveTo(x, y); c.arc(x, y, rr, a + 0.35, a + TAU - 0.35); c.closePath(); c.fill(); c.stroke();
+    c.strokeStyle = 'rgba(30,120,30,.5)'; c.lineWidth = 1.3;
+    for (let k = 1; k < 6; k++) { const aa = a + 0.35 + k / 6 * (TAU - 0.7); c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(aa) * rr * .8, y + Math.sin(aa) * rr * .8); c.stroke(); }
+  });
+  c.fillStyle = '#ff8fc4'; c.beginPath(); for (let k = 0; k < 6; k++) { const a = k / 6 * TAU; c.ellipse(348 + Math.cos(a) * 5, 712 + Math.sin(a) * 5, 5, 3, a, 0, TAU); } c.fill();
+  c.fillStyle = '#ffe14d'; c.beginPath(); c.arc(348, 712, 3.5, 0, TAU); c.fill();
+  bgCache = b;
+}
+// ---------- drawing primitives ----------
+function rr(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function txt(s, x, y, size, fill, opt) {
+  opt = opt || {};
+  ctx.font = '900 ' + size + 'px "Arial Rounded MT Bold","Nunito","Trebuchet MS",sans-serif';
+  ctx.textAlign = opt.align || 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(3, size * 0.22); ctx.strokeStyle = INK;
+  ctx.strokeText(s, x, y + size * 0.08); ctx.strokeText(s, x, y); ctx.fillStyle = fill; ctx.fillText(s, x, y);
+}
+function drawFish(x, y, ang, type, sc, t, ph, glow) {
+  const T = TYPES[type];
+  ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(sc, sc);
+  if (glow) { ctx.fillStyle = 'rgba(255,245,120,.75)'; ctx.beginPath(); ctx.ellipse(-3, 0, 22, 14, 0, 0, TAU); ctx.fill(); }
+  ctx.lineWidth = 2; ctx.strokeStyle = INK; ctx.lineJoin = 'round';
+  const wig = Math.sin(t * 9 + ph) * 0.38;
+  // pectoral fins
+  ctx.fillStyle = T.fin;
+  [-1, 1].forEach(sd => { ctx.beginPath(); ctx.ellipse(1, sd * 8, 5, 2.6, sd * (0.7 + 0.25 * Math.sin(t * 7 + ph)), 0, TAU); ctx.fill(); ctx.stroke(); });
+  // tail
+  ctx.save(); ctx.translate(-11, 0); ctx.rotate(wig);
+  ctx.beginPath(); ctx.moveTo(3, 0); ctx.quadraticCurveTo(-6, -9, -12, -10); ctx.quadraticCurveTo(-8, 0, -12, 10); ctx.quadraticCurveTo(-6, 9, 3, 0); ctx.closePath();
+  ctx.fillStyle = T.fin; ctx.fill(); ctx.stroke(); ctx.restore();
+  // body
+  ctx.beginPath(); ctx.moveTo(15, 0); ctx.bezierCurveTo(15, -10, -6, -10, -13, 0); ctx.bezierCurveTo(-6, 10, 15, 10, 15, 0); ctx.closePath();
+  ctx.fillStyle = T.body; ctx.fill();
+  ctx.save(); ctx.clip();
+  if (T.stripe) { ctx.fillStyle = T.stripe; ctx.fillRect(4, -12, 3.6, 24); ctx.fillRect(-5, -12, 3, 24); ctx.strokeStyle = INK; ctx.lineWidth = 1; ctx.strokeRect(4, -12, 3.6, 24); ctx.strokeRect(-5, -12, 3, 24); }
+  if (T.spots) { ctx.fillStyle = T.spots; [[-3, -3, 2.2], [2, 3, 1.8], [-7, 2, 1.6], [5, -4, 1.4]].forEach(s => { ctx.beginPath(); ctx.arc(s[0], s[1], s[2], 0, TAU); ctx.fill(); }); }
+  ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.beginPath(); ctx.ellipse(2, -3.5, 8, 2.2, 0, 0, TAU); ctx.fill();
+  ctx.restore();
+  ctx.lineWidth = 2; ctx.strokeStyle = INK; ctx.stroke();
+  // eyes (top-down)
+  [-1, 1].forEach(sd => { ctx.fillStyle = '#fffbe8'; ctx.beginPath(); ctx.arc(9, sd * 4.4, 2.8, 0, TAU); ctx.fill(); ctx.lineWidth = 1.2; ctx.stroke(); ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(10, sd * 4.6, 1.5, 0, TAU); ctx.fill(); });
+  ctx.restore();
+}
+function drawShadow(x, y, ang, sc) { ctx.save(); ctx.translate(x + 3, y + 6); ctx.rotate(ang); ctx.scale(sc, sc); ctx.fillStyle = 'rgba(0,70,140,.22)'; ctx.beginPath(); ctx.ellipse(-2, 0, 17, 8, 0, 0, TAU); ctx.fill(); ctx.restore(); }
+function drawPuffer(x, y, s, t, warn) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.fillStyle = 'rgba(0,70,140,.22)'; ctx.beginPath(); ctx.arc(3, 6, 18, 0, TAU); ctx.fill();
+  const r = 15 + Math.sin(t * 2.2) * 0.8;
+  // spikes
+  ctx.fillStyle = '#fff1c4'; ctx.strokeStyle = INK; ctx.lineWidth = 1.6; ctx.lineJoin = 'round';
+  for (let k = 0; k < 14; k++) { const a = k / 14 * TAU + 0.1; ctx.beginPath(); ctx.moveTo(Math.cos(a - .17) * r, Math.sin(a - .17) * r); ctx.lineTo(Math.cos(a) * (r + 7), Math.sin(a) * (r + 7)); ctx.lineTo(Math.cos(a + .17) * r, Math.sin(a + .17) * r); ctx.fill(); ctx.stroke(); }
+  // fins
+  ctx.fillStyle = '#ff9d3a'; [-1, 1].forEach(sd => { ctx.beginPath(); ctx.ellipse(sd * (r - 1), 2, 4, 7, sd * (0.5 + Math.sin(t * 6) * .3), 0, TAU); ctx.fill(); ctx.lineWidth = 1.6; ctx.stroke(); });
+  ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fillStyle = '#e8a64a'; ctx.fill(); ctx.lineWidth = 2.2; ctx.stroke();
+  ctx.save(); ctx.clip(); ctx.fillStyle = '#ffe6a8'; ctx.beginPath(); ctx.ellipse(0, 7, r * .8, r * .55, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#9b5a23'; [[-7, -8, 2.4], [5, -10, 2], [9, -3, 1.7], [-10, -1, 1.7], [0, -5, 1.5]].forEach(p => { ctx.beginPath(); ctx.arc(p[0], p[1], p[2], 0, TAU); ctx.fill(); });
+  ctx.restore();
+  // angry eyes
+  [-1, 1].forEach(sd => { ctx.fillStyle = '#fffbe8'; ctx.beginPath(); ctx.arc(sd * 5.5, -1, 4, 0, TAU); ctx.fill(); ctx.lineWidth = 1.4; ctx.stroke(); ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(sd * 5, 0, 2, 0, TAU); ctx.fill();
+    ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(sd * 10, -7); ctx.lineTo(sd * 2, -4.5); ctx.stroke(); });
+  ctx.fillStyle = INK; ctx.beginPath(); ctx.ellipse(0, 7, 3, 2.2, 0, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+function drawCrab(x, y, s, t, moving) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.fillStyle = 'rgba(0,70,140,.22)'; ctx.beginPath(); ctx.ellipse(3, 7, 20, 13, 0, 0, TAU); ctx.fill();
+  ctx.strokeStyle = INK; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // legs
+  for (let k = 0; k < 3; k++) { [-1, 1].forEach(sd => { const w = Math.sin(t * 10 + k * 2 + (sd > 0 ? 1 : 0)) * 3; ctx.lineWidth = 4.5; ctx.strokeStyle = INK; ctx.beginPath(); ctx.moveTo(sd * 12, -2 + k * 5); ctx.lineTo(sd * 22, 1 + k * 6 + w); ctx.lineTo(sd * 25, 8 + k * 6 + w); ctx.stroke(); ctx.lineWidth = 2.2; ctx.strokeStyle = '#ff6b4a'; ctx.stroke(); }); }
+  // claws
+  [-1, 1].forEach(sd => { const o = Math.sin(t * 5 + sd) * .2;
+    ctx.lineWidth = 4.5; ctx.strokeStyle = INK; ctx.beginPath(); ctx.moveTo(sd * 8, -8); ctx.lineTo(sd * 13, -16); ctx.stroke(); ctx.lineWidth = 2.2; ctx.strokeStyle = '#ff6b4a'; ctx.stroke();
+    ctx.save(); ctx.translate(sd * 14, -20); ctx.rotate(sd * 0.3);
+    ctx.fillStyle = '#ff4a3a'; ctx.strokeStyle = INK; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, 7, Math.PI * 1.15 + o, Math.PI * 1.85 - o, true); ctx.lineTo(0, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); });
+  ctx.beginPath(); ctx.ellipse(0, 1, 17, 12, 0, 0, TAU); ctx.fillStyle = '#ff4a3a'; ctx.fill(); ctx.lineWidth = 2.2; ctx.strokeStyle = INK; ctx.stroke();
+  ctx.fillStyle = 'rgba(255,200,170,.6)'; ctx.beginPath(); ctx.ellipse(-3, -3, 9, 3.5, 0, 0, TAU); ctx.fill();
+  [-1, 1].forEach(sd => { ctx.lineWidth = 2; ctx.strokeStyle = INK; ctx.beginPath(); ctx.moveTo(sd * 4, -9); ctx.lineTo(sd * 5, -15); ctx.stroke(); ctx.fillStyle = '#fffbe8'; ctx.beginPath(); ctx.arc(sd * 5, -16, 3.2, 0, TAU); ctx.fill(); ctx.lineWidth = 1.4; ctx.stroke(); ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(sd * 5, -16.5, 1.5, 0, TAU); ctx.fill(); });
+  ctx.restore();
+}
+function drawWarn(x, y, r, t, hot) {
+  ctx.save(); ctx.translate(x, y);
+  ctx.setLineDash([5, 6]); ctx.lineDashOffset = -t * 14;
+  ctx.strokeStyle = hot ? 'rgba(255,40,60,.95)' : 'rgba(255,59,78,' + (0.45 + 0.2 * Math.sin(t * 4)) + ')'; ctx.lineWidth = hot ? 4 : 2.5;
+  ctx.beginPath(); ctx.arc(0, 0, r + 11 + (hot ? Math.sin(t * 20) * 2 : 0), 0, TAU); ctx.stroke();
+  ctx.restore();
+}
+function ropePath(P, closed) { ctx.beginPath(); ctx.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]); if (closed) ctx.closePath(); }
+function drawRope(P, closed, alpha, red) {
+  if (P.length < 2) return;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  ropePath(P, closed); ctx.strokeStyle = 'rgba(0,60,120,.25)'; ctx.lineWidth = 9; ctx.save(); ctx.translate(2, 4); ctx.stroke(); ctx.restore();
+  ropePath(P, closed); ctx.strokeStyle = red ? '#7a1020' : '#6b3f17'; ctx.lineWidth = 9; ctx.stroke();
+  ctx.strokeStyle = red ? '#ff4d5e' : '#e0a052'; ctx.lineWidth = 5.5; ctx.stroke();
+  ctx.setLineDash([4, 6]); ctx.lineDashOffset = 0; ctx.strokeStyle = red ? '#ffb3ba' : '#ffe1a6'; ctx.lineWidth = 2.2; ctx.stroke();
+  ctx.restore();
+}
+function netFill(P, a) {
+  ctx.save(); ropePath(P, true); ctx.clip();
+  ctx.fillStyle = 'rgba(255,235,170,' + (0.22 * a) + ')'; ctx.fillRect(0, 0, W, H);
+  let minx = 1e9, miny = 1e9, maxx = -1e9, maxy = -1e9; P.forEach(p => { minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]); miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]); });
+  ctx.strokeStyle = 'rgba(110,60,20,' + (0.6 * a) + ')'; ctx.lineWidth = 1.6; ctx.beginPath();
+  const span = (maxx - minx) + (maxy - miny);
+  for (let d = -span; d < span; d += 13) { ctx.moveTo(minx + d, miny); ctx.lineTo(minx + d + (maxy - miny), maxy); ctx.moveTo(maxx - d, miny); ctx.lineTo(maxx - d - (maxy - miny), maxy); }
+  ctx.stroke(); ctx.restore();
+}
+function lassoIcon(x, y, s) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.ellipse(0, -3, 11, 7.5, -0.2, 0, TAU); ctx.strokeStyle = INK; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = '#e0a052'; ctx.lineWidth = 3.5; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-4, 4); ctx.quadraticCurveTo(-8, 10, -2, 13); ctx.strokeStyle = INK; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = '#e0a052'; ctx.lineWidth = 3.5; ctx.stroke();
+  ctx.restore();
+}
+function addPop(s, x, y, size, color, opt) { pops.push(Object.assign({ s, x, y, size, color, t: 0, life: 1.1, rot: 0, rise: 40 }, opt || {})); }
+function burst(x, y, n, colors, sp, grav, life, sz) { for (let i = 0; i < n; i++) { const a = Math.random() * TAU, v = sp * (0.4 + Math.random() * 0.8); parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - sp * 0.3, g: grav, life: life * (0.6 + Math.random() * 0.6), t: 0, c: colors[i % colors.length], r: sz * (0.6 + Math.random() * 0.7), sq: Math.random() < 0.5 }); } }
+function drawHand(x, y) {
+  ctx.save(); ctx.translate(x + 6, y + 8); ctx.rotate(-0.35);
+  ctx.fillStyle = 'rgba(0,60,120,.25)'; ctx.beginPath(); ctx.ellipse(6, 30, 14, 9, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#ffd2a8'; ctx.strokeStyle = INK; ctx.lineWidth = 2.6; ctx.lineJoin = 'round';
+  ctx.beginPath(); ctx.moveTo(-5, 0); ctx.arc(0, 0, 5.5, Math.PI, 0); ctx.lineTo(5.5, 16); ctx.quadraticCurveTo(13, 11, 15, 18); ctx.quadraticCurveTo(21, 15, 22, 22); ctx.lineTo(21, 34); ctx.quadraticCurveTo(14, 44, 2, 42); ctx.quadraticCurveTo(-8, 38, -12, 28); ctx.lineTo(-16, 18); ctx.quadraticCurveTo(-14, 13, -8, 18); ctx.lineTo(-5.5, 20); ctx.closePath(); ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+// ---------- loop resolution ----------
+// netFor(P): what a loop drawn as P (closed straight back to its start) would catch, BEFORE release.
+// fish = every free fish inside the smooth net, P = the net (hull of the circled fish), cost = its length.
+function netFor(P) {
+  const out = { fish: [], P: null, cost: 0, hz: [], ok: false, why: '' };
+  if (!P || P.length < 3) return out;
+  const circled = [];
+  fishes.forEach(f => { if (caught.has(f.id)) return; const p = fishPos(f, gt); if (inPoly(p[0], p[1], P)) circled.push(p); });
+  if (!circled.length) { out.why = 'empty'; return out; }
+  const N = loopAround(circled, NETPAD, 8);
+  fishes.forEach(f => { if (caught.has(f.id)) return; const p = fishPos(f, gt); if (inPoly(p[0], p[1], N)) out.fish.push({ f, x: p[0], y: p[1], h: fishHead(f, gt) }); });
+  out.P = N; out.cost = perim(N, false);
+  out.hz = hazards.filter(h => { const p = hzPos(h, gt); return inPoly(p[0], p[1], N) || polyDist(p[0], p[1], N) < 12; });
+  out.why = out.hz.length ? 'puffer' : out.cost > L.rope - used + 0.5 ? 'rope' : '';
+  out.ok = !out.why;
+  return out;
+}
+function resolveLoop(drawn) {
+  tipOn = false; handOn = false;
+  const n = netFor(drawn), c0 = centroid(drawn);
+  if (!n.P) { fadeFx = { P: drawn, t: 0 }; addPop('Missed!', c0[0], c0[1], 30, '#ffe14d'); lock = 0.25; if (L.soft) handOn = true; return 'miss'; }
+  if (n.why === 'rope') {   // the rope cannot reach round: nothing is spent, the player sees why
+    fadeFx = { P: n.P, t: 0, red: true }; const c = centroid(n.P);
+    addPop('Not enough rope!', clamp(c[0], 120, 270), clamp(c[1], 200, 700), 28, '#ff8a8a', { life: 1.4, rise: 16 }); barBump = 1; lock = 0.3;
+    return 'short';
+  }
+  const P = n.P, c = centroid(P);
+  used = Math.min(L.rope, used + n.cost); barBump = 1;
+  if (n.hz.length) {
+    const pieces = []; const step = Math.max(4, Math.floor(P.length / 10));
+    for (let i = 0; i < P.length; i += step) { const seg = P.slice(i, i + step + 1); const m = centroid(seg); const dx = m[0] - c[0], dy = m[1] - c[1], d = Math.hypot(dx, dy) || 1; pieces.push({ seg, m, vx: dx / d * 170, vy: dy / d * 170, rv: (i * 0.37 % 1 - .5) * 6 }); }
+    popFx = { pieces, t: 0 };
+    n.hz.forEach(o => { o.puff = 1; const p = hzPos(o, gt); addPop('POP!', p[0], p[1] - 30, 36, '#ff4d5e', { rot: -0.15 }); burst(p[0], p[1], 20, ['#ffe1a6', '#ff4d5e', '#fff1c4'], 230, 300, .6, 4); });
+    addPop('Keep the puffer out!', 195, 690, 24, '#fff1c4', { life: 1.8, rise: 10 });
+    shake = 0.4; lock = 0.6;
+    return 'pop';
+  }
+  const inside = n.fish;
+  inside.forEach(o => caught.add(o.f.id));
+  cnt += inside.length; loopsDone++;
+  net = { P, c, t: 0, fish: inside };
+  lock = 0.4;
+  if (cnt >= L.goal) slow = 1;
+  let top = 1e9; P.forEach(p => top = Math.min(top, p[1]));
+  addPop('+' + inside.length, c[0], Math.max(190, top - 70), 44, '#ffffff', { life: 0.9 });
+  return 'catch';
+}
+let lastResolve = null;
+function closeLoop() {
+  const P = pts.slice();
+  drawing = false; pts = []; plen = 0;
+  return (lastResolve = resolveLoop(P));
+}
+function launchFlights() {
+  const N = net.fish.length; combo = 0; comboN = N;
+  net.fish.forEach((o, i) => {
+    const x = net.c[0] + (lerp(o.x, net.c[0], NC) - net.c[0]) * NS, y = net.c[1] + (lerp(o.y, net.c[1], NC) - net.c[1]) * NS - NL;
+    flights.push({ type: o.f.type, ph: o.f.ph, x0: x, y0: y, h0: o.h, t: -i * Math.min(0.07, 1.1 / N), up: 90 + Math.random() * 110, side: (i % 2 ? 1 : -1) * (70 + Math.random() * 110), spin: (Math.random() < .5 ? -1 : 1), last: i === N - 1 });
+    burst(o.x, o.y, 5, ['#bff4ff', '#e6fbff', '#7fe3ff'], 130, 260, .45, 3.2);
+  });
+}
+
+// ---------- input ----------
+function toStage(e) { const r = stage.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; }
+cv.addEventListener('pointerdown', e => {
+  if (state !== 'play' || lock > 0 || net || drawing || ropeLeft() < 4) return;
+  const p = toStage(e); if (p[1] < 150 || p[1] > 752) return;
+  drawing = true; pts = [p]; plen = 0; ptrId = e.pointerId; handOn = false; prevCache = null;
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+});
+// No-skill pass: drawing is free (the line costs nothing), the pond is frozen while the finger is down,
+// and lifting the finger closes the loop straight home. Only the smooth net is paid for.
+function feed(p) {
+  const last = pts[pts.length - 1], d = Math.hypot(p[0] - last[0], p[1] - last[1]);
+  if (d < 4 || plen > 4000) return false;
+  const n = Math.max(1, Math.ceil(d / 4));
+  for (let i = 1; i <= n; i++) pts.push([lerp(last[0], p[0], i / n), lerp(last[1], p[1], i / n)]);
+  plen += d; prevCache = null;
+  return false;
+}
+cv.addEventListener('pointermove', e => {
+  if (!drawing || e.pointerId !== ptrId) return;
+  feed(toStage(e));
+});
+function release() {   // finger lifted: a tap costs nothing, anything else is pulled straight home and closes
+  const s = pts[0], en = pts[pts.length - 1], g = Math.hypot(en[0] - s[0], en[1] - s[1]);
+  if (plen < 60) { drawing = false; pts = []; plen = 0; return 'tap'; }
+  if (g > 30) snapFx = { a: en, b: s, t: 0 };
+  return closeLoop();
+}
+function up(e) { if (!drawing || e.pointerId !== ptrId) return; release(); }
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+document.getElementById('restart').addEventListener('click', () => buildLevel(li));
+document.getElementById('retryBtn').addEventListener('click', () => buildLevel(li));
+document.getElementById('nextBtn').addEventListener('click', () => buildLevel(li + 1 >= LEVELS.length ? 0 : li + 1));
+
+// ---------- update ----------
+function update(dt) {
+  ft += dt;
+  gt += drawing ? 0 : dt;   // the pond waits while the finger is down
+  lock = Math.max(0, lock - dt); shake = Math.max(0, shake - dt);
+  barBump = Math.max(0, barBump - dt * 3); comboT = Math.max(0, comboT - dt); comboBump = Math.max(0, comboBump - dt * 5); pillBump = Math.max(0, pillBump - dt * 3.5); bucketBump = Math.max(0, bucketBump - dt * 4);
+  hazards.forEach(h => h.puff = Math.max(0, h.puff - dt * 1.2));
+  if (net) {
+    const t0 = net.t; net.t += dt;
+    if (t0 < 0.28 && net.t >= 0.28) { // the net leaves the water: splash ring
+      const P = net.P; for (let i = 0; i < P.length; i += 3) { const q = [lerp(P[i][0], net.c[0], .45), lerp(P[i][1], net.c[1], .45)]; parts.push({ x: q[0], y: q[1], vx: (q[0] - net.c[0]) * 1.6, vy: (q[1] - net.c[1]) * 1.6 - 90, g: 420, life: .55, t: 0, c: i % 2 ? '#e6fbff' : '#9fe9ff', r: 3.5, sq: false }); }
+      shake = Math.max(shake, slow ? 0.35 : 0.18);
+      rings.push({ x: net.c[0], y: net.c[1], r0: 30, t: 0, life: 0.9 }, { x: net.c[0], y: net.c[1], r0: 10, t: -0.15, life: 1.1 });
+      if (slow) flash = 1;
+    }
+    if (net.t >= 0.95) { launchFlights(); fadeFx = { P: netShape(net, 1), t: 0, net: true }; net = null; }
+  }
+  if (popFx) { popFx.t += dt; popFx.pieces.forEach(p => { p.m[0] += p.vx * dt; p.m[1] += p.vy * dt; p.vx *= 0.94; p.vy *= 0.94; }); if (popFx.t > 0.7) popFx = null; }
+  if (fadeFx) { fadeFx.t += dt; if (fadeFx.t > 0.4) fadeFx = null; }
+  if (slackFx) { slackFx.t += dt; if (slackFx.t > 0.8) slackFx = null; }
+  for (let i = rings.length - 1; i >= 0; i--) { rings[i].t += dt; if (rings[i].t > rings[i].life) rings.splice(i, 1); }
+  flash = Math.max(0, flash - dt * 3);
+  if (snapFx) { snapFx.t += dt; if (snapFx.t > 0.35) snapFx = null; }
+  for (let i = flights.length - 1; i >= 0; i--) {
+    const f = flights[i]; f.t += dt;
+    if (f.t > 0.8) {
+      flights.splice(i, 1);
+      got++; combo++; pillBump = 1; bucketBump = 1;
+      const big = combo >= 5;
+      comboT = 1.2; comboBump = 1;
+      burst(BUCKET.x, BUCKET.y - 30, big ? 14 : 8, ['#bff4ff', '#ffffff', TYPES[f.type].body, '#ffe14d'], big ? 230 : 160, 320, .55, 3.4);
+      if (big) shake = Math.max(shake, 0.12);
+      if (f.last && comboN >= 4) {
+        const n = comboN, msg = n >= 16 ? 'MEGA CATCH x' + n + '!' : 'COMBO x' + n + '!';
+        addPop(msg, 195, 520, n >= 16 ? 46 : 40, n >= 12 ? '#ff5fa8' : '#ffd23f', { rot: -0.12, life: 1.5, rise: 20 });
+        burst(195, 520, 40, ['#ffd23f', '#ff5fa8', '#ffffff', '#7dff8a'], 300, 200, .9, 5);
+        shake = Math.max(shake, n >= 12 ? 0.45 : 0.25);
+      }
+    } else if (f.t > 0.3 && f.cx !== undefined && Math.random() < 0.6) parts.push({ x: f.cx, y: f.cy, vx: 0, vy: 0, g: 0, life: .3, t: 0, c: 'rgba(255,240,140,.9)', r: 2.6, sq: false });
+  }
+  for (let i = parts.length - 1; i >= 0; i--) { const p = parts[i]; p.t += dt; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.t > p.life) parts.splice(i, 1); }
+  for (let i = pops.length - 1; i >= 0; i--) { pops[i].t += dt; if (pops[i].t > pops[i].life + (pops[i].delay || 0)) pops.splice(i, 1); }
+  if (state === 'play' && !net && !flights.length && !popFx && !drawing && lock <= 0) {
+    if (cnt >= L.goal) { endT += dt; if (endT > 0.3) win(); }
+    else if (L.rope - used < MINLOOP) { endT += dt; if (endT > 0.5) fail(); }
+    else endT = 0;
+  }
+}
+function win() {
+  state = 'won'; slow = 0;
+  for (let i = 0; i < 140; i++) parts.push({ x: Math.random() * W, y: -10 - Math.random() * 80, vx: (Math.random() - .5) * 80, vy: 80 + Math.random() * 160, g: 120, life: 2.4, t: 0, c: ['#ffd23f', '#ff5fa8', '#ff8a1f', '#2fb6f0', '#7dff8a'][i % 5], r: 4 + Math.random() * 3, sq: true, spin: Math.random() * 6 });
+  const msgs = ['Great catch!', 'Full bucket!', 'Splendid!', 'Fish master!'];
+  document.getElementById('winTxt').textContent = msgs[li % msgs.length];
+  document.getElementById('winSub').textContent = 'Level ' + (li + 1) + ' complete';
+  setTimeout(() => { if (state === 'won') document.getElementById('winOv').classList.add('show'); }, 900);
+}
+function fail() {
+  state = 'fail';
+  const left = L.goal - cnt;
+  document.getElementById('failSub').textContent = left === 1 ? 'Just 1 more fish!' : left + ' more fish to catch';
+  document.getElementById('failOv').classList.add('show');
+}
+
+// ---------- render ----------
+const NC = 0.3, NS = 1.32, NL = 46;   // net: cinch toward the centre, then lift (scale, rise)
+function netShape(n, lift) {   // cinched (0.45 toward centre) then lifted and grown
+  const e = easeOut(clamp(n.t / 0.28, 0, 1)), u = lift !== undefined ? lift : backOut(clamp((n.t - 0.28) / 0.42, 0, 1));
+  const sc = 1 + (NS - 1) * u, oy = -NL * u;
+  return n.P.map(p => { const x = lerp(p[0], n.c[0], NC * e), y = lerp(p[1], n.c[1], NC * e); return [n.c[0] + (x - n.c[0]) * sc, n.c[1] + (y - n.c[1]) * sc + oy]; });
+}
+function render() {
+  ctx.setTransform(K, 0, 0, K, 0, 0);
+  if (!bgCache) buildBg();
+  ctx.drawImage(bgCache, 0, 0, W, H);
+  const sx = shake > 0 ? Math.sin(ft * 70) * 7 * shake : 0, sy = shake > 0 ? Math.cos(ft * 55) * 5 * shake : 0;
+  ctx.save(); ctx.translate(sx, sy);
+  const zc = slow && net ? easeOut(clamp(net.t / 0.5, 0, 1)) * 0.07 : 0;
+  if (zc) { ctx.translate(net.c[0], net.c[1]); ctx.scale(1 + zc, 1 + zc); ctx.translate(-net.c[0], -net.c[1]); }
+  ctx.save(); pondPath(ctx); ctx.clip();
+  ctx.strokeStyle = 'rgba(210,250,255,.22)'; ctx.lineWidth = 2.2;
+  for (let i = 0; i < 12; i++) { const y0 = POND.y + 30 + i * 48; ctx.beginPath(); for (let x = POND.x; x <= POND.x + POND.w; x += 12) { const y = y0 + Math.sin(x * 0.035 + ft * 0.9 + i * 1.7) * 7 + Math.sin(x * 0.011 - ft * 0.5 + i) * 6; if (x === POND.x) ctx.moveTo(x, y); else ctx.lineTo(x, y); } ctx.stroke(); }
+  ctx.restore();
+
+  rings.forEach(g => { if (g.t < 0) return; const u = g.t / g.life; ctx.save(); pondPath(ctx); ctx.clip(); ctx.globalAlpha = 1 - u; ctx.strokeStyle = '#e6fbff'; ctx.lineWidth = 5 * (1 - u) + 1; ctx.beginPath(); ctx.ellipse(g.x, g.y, g.r0 + 150 * easeOut(u), (g.r0 + 150 * easeOut(u)) * 0.7, 0, 0, TAU); ctx.stroke(); ctx.restore(); });
+  // live preview: exactly what lifting the finger now would do (net shape, fish inside, puffer, rope cost)
+  let prevIn = null, prevHz = null, pv = null;
+  if (drawing && pts.length > 4 && plen > 40) {
+    if (!prevCache) prevCache = netFor(pts);
+    pv = prevCache;
+    prevIn = new Set(pv.fish.map(o => o.f.id)); prevHz = new Set(pv.hz.map(h => hazards.indexOf(h)));
+  }
+  const live = [];
+  fishes.forEach(f => { if (caught.has(f.id)) return; const p = fishPos(f, gt); live.push({ f, x: p[0], y: p[1], h: fishHead(f, gt) }); });
+  live.forEach(o => drawShadow(o.x, o.y, o.h, o.f.sz));
+  hazards.forEach((h, i) => { const p = hzPos(h, gt); drawWarn(p[0], p[1], h.r, ft, prevHz && prevHz.has(i)); });
+  live.forEach(o => drawFish(o.x, o.y, o.h, o.f.type, o.f.sz, ft, o.f.ph, prevIn && prevIn.has(o.f.id)));
+  if (net) {
+    const P = netShape(net), u = backOut(clamp((net.t - 0.28) / 0.42, 0, 1));
+    if (u > 0) { ctx.save(); ctx.globalAlpha = 0.28 * clamp(u, 0, 1); ctx.fillStyle = '#004a80'; ropePath(P.map(p => [p[0] + 8, p[1] + NL * u + 14]), true); ctx.fill(); ctx.restore(); }
+    netFill(P, 1);
+    const e = easeOut(clamp(net.t / 0.28, 0, 1));
+    net.fish.forEach(o => { const x = lerp(o.x, net.c[0], NC * e), y = lerp(o.y, net.c[1], NC * e), k = 1 + (NS - 1) * u, hop = Math.abs(Math.sin(ft * 16 + o.f.ph * 3)) * 6 * clamp(u, 0, 1); drawFish(net.c[0] + (x - net.c[0]) * k, net.c[1] + (y - net.c[1]) * k - NL * u - hop, o.h + Math.sin(ft * 30 + o.f.ph) * .6 * clamp(u + .3, 0, 1), o.f.type, o.f.sz * (1 + .25 * u), ft * 3, o.f.ph, true); });
+    netFill(P, 0.3);
+    drawRope(P, true, 1, false);
+  }
+  hazards.forEach((h, i) => { const p = hzPos(h, gt); const s = 1 + 0.6 * Math.sin(Math.min(1, h.puff) * Math.PI); drawPuffer(p[0], p[1], s, ft, false); if (prevHz && prevHz.has(i)) txt('!', p[0] + 22, p[1] - 28, 28, '#ff4d5e'); });
+  if (fadeFx) { const a = 1 - fadeFx.t / 0.4; if (fadeFx.net) netFill(fadeFx.P, a); drawRope(fadeFx.P, true, a, !!fadeFx.red); }
+  if (popFx) { const a = 1 - popFx.t / 0.7; popFx.pieces.forEach(p => { const m0 = centroid(p.seg); ctx.save(); ctx.translate(p.m[0], p.m[1]); ctx.rotate(p.rv * popFx.t); ctx.translate(-m0[0], -m0[1]); drawRope(p.seg, false, a, true); ctx.restore(); }); }
+  if (slackFx) { const a = 1 - slackFx.t / 0.8, sink = 30 * easeIn(slackFx.t / 0.8); drawRope(slackFx.P.map((p, i) => [p[0], p[1] + sink * (0.5 + 0.5 * Math.sin(i * 0.4))]), false, a, true); }
+  if (snapFx) { const a = 1 - snapFx.t / 0.35; ctx.save(); ctx.globalAlpha = a; ctx.lineCap = 'round'; ctx.strokeStyle = '#fff6c8'; ctx.lineWidth = 10 * a + 2; ctx.beginPath(); ctx.moveTo(snapFx.a[0], snapFx.a[1]); ctx.lineTo(snapFx.b[0], snapFx.b[1]); ctx.stroke(); ctx.restore(); }
+  if (drawing && pts.length > 1) {
+    // the finger's line is only a pencil mark (thin, costs nothing); the ghost net is what will be thrown
+    ctx.save(); ctx.globalAlpha = 0.85; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ropePath(pts, false); ctx.strokeStyle = 'rgba(22,32,79,.45)'; ctx.lineWidth = 5; ctx.stroke(); ctx.strokeStyle = '#fff6d8'; ctx.lineWidth = 2.5; ctx.stroke(); ctx.restore();
+    const s = pts[0], e = pts[pts.length - 1];
+    if (plen > 60) { ctx.save(); ctx.setLineDash([4, 7]); ctx.lineDashOffset = -ft * 20; ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(e[0], e[1]); ctx.lineTo(s[0], s[1]); ctx.stroke(); ctx.restore(); }
+    if (pv && pv.P) {
+      const bad = !pv.ok;
+      ctx.save(); ropePath(pv.P, true); ctx.fillStyle = bad ? 'rgba(255,60,80,.16)' : 'rgba(125,255,138,.16)'; ctx.fill(); ctx.restore();
+      drawRope(pv.P, true, 0.95, bad);
+      ctx.save(); ctx.setLineDash([10, 8]); ctx.lineDashOffset = -ft * 26; ctx.strokeStyle = bad ? '#ffd0d5' : '#c9ffcf'; ctx.lineWidth = 2.4; ropePath(pv.P, true); ctx.stroke(); ctx.restore();
+    }
+    ctx.fillStyle = '#b8742f'; ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(s[0], s[1], 8, 0, TAU); ctx.fill(); ctx.stroke();
+    if (pv && pv.P) {   // bubble on the net: fish count, green = this throw works, red = it will not (and why)
+      const ok = pv.ok, done = ok && pv.fish.length >= L.goal - cnt; let top = 1e9, cx = 0; pv.P.forEach(q => { if (q[1] < top) { top = q[1]; cx = q[0]; } });
+      const lab = pv.why === 'puffer' ? 'Puffer!' : pv.why === 'rope' ? 'Rope too short' : '', bw = lab ? 64 + lab.length * 9 : 52, bx = clamp(cx, 26 + bw / 2, 364 - bw / 2), by = clamp(top - 30, 186, 730), k = done ? 1 + 0.06 * Math.sin(ft * 12) : 1;
+      ctx.save(); ctx.translate(bx, by); ctx.scale(k, k);
+      ctx.fillStyle = INK; rr(-bw / 2, -15, bw, 34, 17); ctx.fill(); ctx.fillStyle = ok ? '#34c759' : '#ff3b4e'; rr(-bw / 2, -18, bw, 34, 17); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2.5; ctx.stroke();
+      if (lab) { drawFish(-bw / 2 + 20, -1, 0, 'O', 0.7, ft, 0, false); txt(pv.fish.length + '  ' + lab, 12, -1, 18, '#ffffff'); }
+      else { drawFish(-10, -1, 0, 'O', 0.7, ft, 0, false); txt(String(pv.fish.length), 14, -1, 22, '#ffffff'); }
+      ctx.restore();
+    }
+  }
+  if (handOn && state === 'play' && !drawing) {
+    const sc = L.schools[0], c = pathPos(sc.path, gt), R = sc.spread + 34;
+    const cyc = (ft % 2.4) / 1.9, u = clamp(cyc, 0, 1);
+    ctx.save(); ctx.setLineDash([7, 8]); ctx.strokeStyle = 'rgba(255,240,150,.95)'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.ellipse(c[0], c[1], R, R * 0.85, 0, -Math.PI / 2, -Math.PI / 2 + TAU * u); ctx.stroke(); ctx.restore();
+    const a = -Math.PI / 2 + TAU * u; drawHand(c[0] + Math.cos(a) * R, c[1] + Math.sin(a) * R * 0.85);
+  }
+  if (handPin) drawHand(handPin[0], handPin[1]);
+  if (tipOn && L.tip && state === 'play' && !drawing) { const b = 1 + Math.sin(ft * 4) * 0.04; ctx.save(); ctx.translate(195, 706); ctx.scale(b, b); txt(L.tip, 0, 0, L.tip.length > 24 ? 22 : 26, '#ffe14d'); ctx.restore(); }
+  ctx.restore();
+
+  drawBucket();
+  drawCombo();
+  drawHud();
+  flights.forEach(f => {
+    if (f.t < 0) return;
+    let x, y, rot, sc;
+    if (f.t < 0.3) { const u = f.t / 0.3; x = f.x0 + f.side * 0.3 * easeOut(u); y = f.y0 - f.up * easeOut(u); rot = f.h0 + f.spin * TAU * u; sc = 1 + 0.8 * easeOut(u); }
+    else { const v = clamp((f.t - 0.3) / 0.5, 0, 1), q = v * v * (3 - 2 * v) * 0.4 + v * v * 0.6; const ax = f.x0 + f.side * 0.3, ay = f.y0 - f.up; const tx = BUCKET.x + f.side * 0.15, ty = BUCKET.y - 34; const cx = ax + f.side * 1.3, cy = ay - 60;
+      x = (1 - q) * (1 - q) * ax + 2 * (1 - q) * q * cx + q * q * tx; y = (1 - q) * (1 - q) * ay + 2 * (1 - q) * q * cy + q * q * ty; rot = lerp(f.h0 + f.spin * TAU, Math.PI / 2, q); sc = lerp(1.8, 0.9, q); }
+    f.cx = x; f.cy = y;
+    ctx.save(); ctx.translate(x, y); ctx.scale(1, 0.55 + 0.45 * Math.abs(Math.cos(f.t * 14))); drawFish(0, 0, rot, f.type, sc, ft * 2, f.ph, false); ctx.restore();
+  });
+  parts.forEach(p => { const a = 1 - p.t / p.life; ctx.globalAlpha = clamp(a * 1.5, 0, 1); ctx.fillStyle = p.c; if (p.sq) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate((p.spin || 4) * p.t); ctx.fillRect(-p.r, -p.r * 0.6, p.r * 2, p.r * 1.2); ctx.restore(); } else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r * (0.5 + 0.5 * a), 0, TAU); ctx.fill(); } });
+  ctx.globalAlpha = 1;
+  pops.forEach(p => { const t = p.t - (p.delay || 0); if (t < 0) return; const u = t / p.life; const s = t < 0.25 ? backOut(t / 0.25) : 1; ctx.save(); ctx.globalAlpha = u > 0.7 ? (1 - u) / 0.3 : 1; ctx.translate(p.x, p.y - p.rise * easeOut(u)); ctx.rotate(p.rot); ctx.scale(s, s); txt(p.s, 0, 0, p.size, p.color); ctx.restore(); });
+  ctx.globalAlpha = 1;
+  if (flash > 0) { ctx.save(); ctx.globalAlpha = 0.45 * flash * flash; ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H); ctx.restore(); }
+  if (slow && (net || flights.length)) { ctx.save(); ctx.globalAlpha = 0.18; const g = ctx.createRadialGradient(195, 450, 200, 195, 450, 520); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, '#000'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore(); }
+}
+function drawCombo() {
+  if (comboT <= 0 || combo < 2) return;
+  const a = clamp(comboT / 0.3, 0, 1), s = 1 + 0.35 * comboBump, big = combo >= 10;
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(BUCKET.x - 92, BUCKET.y - 14); ctx.rotate(-0.14); ctx.scale(s, s);
+  txt('x' + combo, 0, 0, 30 + Math.min(18, combo), big ? '#ff5fa8' : combo >= 5 ? '#ffd23f' : '#ffffff');
+  ctx.restore();
+}
+function drawBucket() {
+  const b = 1 + 0.08 * bucketBump, x = BUCKET.x, y = BUCKET.y;
+  ctx.save(); ctx.translate(x, y); ctx.scale(b, 1 / b);
+  ctx.fillStyle = 'rgba(20,80,20,.3)'; ctx.beginPath(); ctx.ellipse(0, 36, 56, 11, 0, 0, TAU); ctx.fill();
+  // body
+  ctx.beginPath(); ctx.moveTo(-50, -26); ctx.lineTo(50, -26); ctx.lineTo(40, 34); ctx.quadraticCurveTo(0, 42, -40, 34); ctx.closePath();
+  ctx.fillStyle = '#c97a3a'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = INK; ctx.stroke();
+  ctx.save(); ctx.clip(); ctx.fillStyle = 'rgba(255,255,255,.14)'; ctx.fillRect(-50, -26, 24, 70); ctx.strokeStyle = 'rgba(90,40,10,.45)'; ctx.lineWidth = 2; for (let k = -30; k <= 30; k += 15) { ctx.beginPath(); ctx.moveTo(k, -26); ctx.lineTo(k * 0.82, 40); ctx.stroke(); } ctx.restore();
+  [[-14, 49], [18, 44.5]].forEach(([yy, w]) => { ctx.fillStyle = '#8f98b8'; ctx.fillRect(-w, yy - 4, w * 2, 8); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.strokeRect(-w, yy - 4, w * 2, 8); });
+  // water + fish tails
+  ctx.beginPath(); ctx.ellipse(0, -26, 50, 11, 0, 0, TAU); ctx.fillStyle = '#2fb6f0'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = INK; ctx.stroke();
+  const n = Math.min(7, got);
+  for (let k = 0; k < n; k++) { const xx = -34 + k * 11.5, a = -1.2 + (k % 3) * 0.5 + Math.sin(ft * 3 + k) * 0.15; ctx.save(); ctx.translate(xx, -28); ctx.rotate(a); ctx.fillStyle = TYPES['OYPG'[k % 4]].fin; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-6, -14); ctx.lineTo(6, -14); ctx.closePath(); ctx.fill(); ctx.lineWidth = 2; ctx.strokeStyle = INK; ctx.stroke(); ctx.restore(); }
+  ctx.restore();
+}
+function coilIcon(x, y, s) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.lineCap = 'round';
+  [14, 10, 6].forEach((r, i) => { ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.8, 0, 0, TAU); ctx.strokeStyle = INK; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = i % 2 ? '#c98a42' : '#e0a052'; ctx.lineWidth = 3.6; ctx.stroke(); });
+  ctx.beginPath(); ctx.moveTo(13, 4); ctx.quadraticCurveTo(20, 12, 15, 18); ctx.strokeStyle = INK; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = '#e0a052'; ctx.lineWidth = 3.6; ctx.stroke();
+  ctx.restore();
+}
+function drawHud() {
+  const left = ropeLeft(), frac = left / L.rope, low = frac < 0.25 && state === 'play';
+  // level + objective pill
+  txt('Level ' + (li + 1), 195, 30, 24, '#ffffff');
+  const pb = 1 + 0.16 * pillBump, done = got >= L.goal;
+  ctx.save(); ctx.translate(PILL.x, PILL.y); ctx.scale(pb, pb);
+  ctx.fillStyle = INK; rr(-88, -18, 176, 40, 20); ctx.fill();
+  ctx.fillStyle = done ? '#34c759' : '#2a3a9e'; rr(-88, -22, 176, 40, 20); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke();
+  drawFish(-58, -2, 0, 'O', 0.95, ft, 0, false);
+  txt('Catch ' + Math.min(got, L.goal) + '/' + L.goal, 14, -2, 21, '#ffffff');
+  ctx.restore();
+  // rope bar
+  ctx.save();
+  ctx.fillStyle = INK; rr(BAR.x - 4, BAR.y - 2, BAR.w + 8, BAR.h + 8, 14); ctx.fill();
+  ctx.fillStyle = '#0e3a6e'; rr(BAR.x, BAR.y, BAR.w, BAR.h, 11); ctx.fill();
+  const wl = BAR.w * clamp(frac, 0, 1);
+  const pvb = drawing ? prevCache : null, cost = pvb && pvb.P ? pvb.cost : 0, over = cost > left + 0.5;
+  // preview: the part this net would use blinks; if the net is longer than the rope left, the whole bar flashes red
+  let wk = wl; if (cost) { wk = BAR.w * clamp((left - cost) / L.rope, 0, 1); ctx.fillStyle = over ? (Math.sin(ft * 14) > 0 ? '#ff3b4e' : '#ff8a8a') : (Math.sin(ft * 10) > 0 ? '#ff9f2e' : '#ffc04d'); rr(BAR.x, BAR.y, wl, BAR.h, 11); ctx.fill(); }
+  if (cost && !over && wk > 2) {
+    ctx.save(); rr(BAR.x, BAR.y, wk, BAR.h, 11); ctx.clip(); ctx.fillStyle = '#e0a052'; ctx.fillRect(BAR.x, BAR.y, wk, BAR.h);
+    ctx.strokeStyle = '#9a5d22'; ctx.lineWidth = 3; for (let x = BAR.x - 20; x < BAR.x + wk + 20; x += 10) { ctx.beginPath(); ctx.moveTo(x, BAR.y + BAR.h); ctx.lineTo(x + 9, BAR.y); ctx.stroke(); }
+    ctx.restore(); ctx.fillStyle = INK; ctx.fillRect(BAR.x + wk - 1.5, BAR.y - 3, 3, BAR.h + 6);
+  }
+  if (wl > 2 && !cost) {
+    ctx.save(); rr(BAR.x, BAR.y, wl, BAR.h, 11); ctx.clip();
+    ctx.fillStyle = low ? '#ff6b5a' : '#e0a052'; ctx.fillRect(BAR.x, BAR.y, wl, BAR.h);
+    ctx.strokeStyle = low ? '#a8202e' : '#9a5d22'; ctx.lineWidth = 3; for (let x = BAR.x - 20; x < BAR.x + wl + 20; x += 10) { ctx.beginPath(); ctx.moveTo(x, BAR.y + BAR.h); ctx.lineTo(x + 9, BAR.y); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(255,255,255,.3)'; ctx.fillRect(BAR.x, BAR.y + 3, wl, 4);
+    ctx.restore();
+  }
+  // metre ticks
+  ctx.fillStyle = 'rgba(22,32,79,.45)'; for (let m = M; m < L.rope; m += M) { const x = BAR.x + BAR.w * m / L.rope; ctx.fillRect(x - 0.75, BAR.y + BAR.h - 6, 1.5, 6); }
+  ctx.strokeStyle = INK; ctx.lineWidth = 3; rr(BAR.x, BAR.y, BAR.w, BAR.h, 11); ctx.stroke();
+  coilIcon(BAR.x - 8, BAR.y + BAR.h / 2, 0.85 * (1 + 0.2 * barBump));
+  ctx.restore();
+}
+
+// ---------- loop ----------
+let last = performance.now();
+function frame(now) {
+  let dt = Math.min(0.05, (now - last) / 1000) * speedK; last = now;
+  if (slow && (net || flights.length)) dt *= 0.42;
+  if (!frozen && speedK > 0) update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+
+// ---------- test hooks ----------
+function settle(maxSec) { let n = 0; while ((net || flights.length || popFx || lock > 0 || endT > 0) && state === 'play' && n < maxSec * 60) { update(1 / 60); n++; } for (let k = 0; k < 40 && state === 'play'; k++) update(1 / 60); }
+function drawInstant(P) {
+  drawing = true; pts = [P[0]]; plen = 0; lastResolve = null; prevCache = null;
+  for (let i = 1; i < P.length && drawing; i++) feed(P[i]);
+  return drawing ? release() : lastResolve;
+}
+function schoolPoints(sidx, t) { return fishes.filter(f => sidx.includes(f.s) && !caught.has(f.id)).map(f => fishPos(f, t)); }
+function solLoop(i, pad) { return loopAround(schoolPoints(L.sol[i].s, gt), pad || 20, 8); }
+function optRope() { let s = 0; L.sol.forEach(sl => { const t = sl.at || 0; s += perim(loopAround(schoolPoints(sl.s, t), 20, 8), false); }); return Math.round(s); }
+function hitsPuffer(P) { return hazards.some(h => { const p = hzPos(h, gt); return inPoly(p[0], p[1], P) || polyDist(p[0], p[1], P) < 12; }); }
+// careless player: waits a random time, loops a random visible group (bigger groups more likely), sloppy wobbly line,
+// it reads the live preview like a real player (see below)
+function carelessRun(seed, naive) {   // naive: picks groups at random (ignores crowd size). Both read the preview and never throw a red net.
+  buildLevel(li); const r = rng(seed); const log = [];
+  const N = L.schools.length;
+  for (let it = 0; it < 14 && state === 'play'; it++) {
+    const wait = it === 0 ? 0.5 + r() * 3.5 : 0.3 + r() * 2.5; for (let k = 0; k < wait * 60; k++) update(1 / 60);
+    if (state !== 'play') break;
+    // a careless player still SEES schools swimming toward each other: most of the time they wait until they stop
+    const arrive = Math.max(0, ...L.schools.map(sc => sc.path.k === 'gather' ? sc.path.d + sc.path.u : 0));
+    if (!naive && gt < arrive && r() < 0.8) { const w2 = arrive - gt + r() * 0.8; for (let k = 0; k < w2 * 60; k++) update(1 / 60); }
+    const alive = []; for (let s = 0; s < N; s++) { const n = schoolPoints([s], gt).length; if (n) alive.push(s); }
+    if (!alive.length) break;
+    const cen = s => { const p = schoolPoints([s], gt); return centroid(p); };
+    let cand = alive.map(s => [s]);
+    for (let a = 0; a < alive.length; a++) for (let b = a + 1; b < alive.length; b++) { const A = cen(alive[a]), B = cen(alive[b]); if (Math.hypot(A[0] - B[0], A[1] - B[1]) < 170) cand.push([alive[a], alive[b]]);
+      for (let c3 = b + 1; c3 < alive.length; c3++) { const C = cen(alive[c3]); if (Math.hypot(A[0] - B[0], A[1] - B[1]) < 170 && Math.hypot(A[0] - C[0], A[1] - C[1]) < 170 && Math.hypot(B[0] - C[0], B[1] - C[1]) < 170) cand.push([alive[a], alive[b], alive[c3]]); } }
+    // plus every visible cluster (schools whose centres chain within 120 px), e.g. the big ball of L10
+    const seen = new Set();
+    alive.forEach(s0 => { if (seen.has(s0)) return; const cl = [s0]; seen.add(s0);
+      for (let q = 0; q < cl.length; q++) alive.forEach(s1 => { if (!seen.has(s1)) { const A = cen(cl[q]), B = cen(s1); if (Math.hypot(A[0] - B[0], A[1] - B[1]) < 120) { seen.add(s1); cl.push(s1); } } });
+      if (cl.length > 3) cand.push(cl); });
+    let tries = 0, P = null;
+    while (cand.length && tries < 4) {
+      tries++;
+      const wts = cand.map(c => naive ? 1 : Math.pow(schoolPoints(c, gt).length, 2)); let tot = wts.reduce((a, b) => a + b, 0), x = r() * tot, ci = 0; while (x > wts[ci]) { x -= wts[ci]; ci++; }
+      const c = cand[ci], pad = naive ? 18 : 14 + r() * 22;
+      let Q = loopAround(schoolPoints(c, gt), pad, 8);
+      const cc = centroid(Q), ph = r() * TAU, amp = naive ? 0 : 2 + r() * 4;
+      Q = Q.map((p, i) => { const dx = p[0] - cc[0], dy = p[1] - cc[1], d = Math.hypot(dx, dy) || 1, o = amp * Math.sin(i * 0.35 + ph) + (r() - .5) * 4; return [p[0] + dx / d * o, p[1] + dy / d * o]; });
+      // no-skill pass: the player sees the preview (red = puffer or rope too short) and never throws a red net
+      if (!netFor(Q).ok) { cand.splice(ci, 1); continue; }
+      P = Q; break;
+    }
+    if (!P) continue;
+    log.push(drawInstant(P)); settle(8);
+  }
+  settle(8);
+  return { win: state === 'won', cnt, used: Math.round(used), log: log.join(',') };
+}
+window.G = {
+  state: () => ({ level: li + 1, rope: L.rope, used, left: L.rope - used, goal: L.goal, cnt, got, state, drawing, gt,
+    busy: !!(net || popFx || flights.length || lock > 0 || drawing || endT > 0),
+    fish: fishes.filter(f => !caught.has(f.id)).map(f => { const p = fishPos(f, gt); return { x: p[0], y: p[1], s: f.s }; }),
+    hazards: hazards.map(h => { const p = hzPos(h, gt); return { x: p[0], y: p[1] }; }), sol: L.sol }),
+  solLoop, optRope, drawInstant, carelessRun,
+  preview: () => { const n = netFor(pts); return { fish: n.fish.length, cost: Math.round(n.cost), why: n.why, ok: n.ok, left: Math.round(L.rope - used) }; },
+  setSpeed: k => { speedK = k; }, freeze: b => { frozen = b; },
+  step: (dt, n) => { for (let i = 0; i < (n || 1); i++) update(dt); },
+  advance: s => { for (let i = 0; i < s * 60; i++) update(1 / 60); },
+  load: n => buildLevel(n - 1), levels: LEVELS.length,
+  hand: (x, y) => { handPin = [x, y]; },
+};
+let handPin = null, prevCache = null;
+
+fit();
+buildLevel((parseInt(QS.get('level'), 10) || 1) - 1);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
